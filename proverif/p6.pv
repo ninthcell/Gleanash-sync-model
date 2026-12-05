@@ -1,0 +1,23 @@
+(* P6 (the other half of the hybrid): the attacker can open any ML-KEM
+   ciphertext (an ML-KEM implementation flaw, or the lattice assumption
+   falling), from the start; sessions run in phase 0; in phase 1 DK leaks.
+   The phase-0 control messages and session keys stay secret: the session
+   keys also depend on the ephemeral P-384 ECDH secret. Together with P5:
+   breaking one of the two key exchanges, plus DK, is not enough.
+   Mutation check (not kept): drop the ECDH secret from `extract` and these
+   queries are false.  proverif -lib hs p6.pv *)
+
+reduc forall p: bitstring, m: nonce; kembreak(encct(p, m)) = encss(p, m).
+
+free DK: key [private].
+
+(* Sanity: the leak really happens (expected: false, i.e. reachable). *)
+query attacker(DK).
+
+query attacker(ctrlMsg).
+query secret k_i2r.
+query secret k_r2i.
+
+process
+  ( library(DK)
+  | phase 1; out(c, DK) )

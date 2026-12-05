@@ -1,0 +1,20 @@
+(* P3 (forward secrecy): sessions run in phase 0; in phase 1 DK leaks (and
+   with it the PSK and the room). The control messages and session keys of
+   the phase-0 sessions stay secret: they depend on the ephemeral ECDH, whose
+   private halves are fresh per attempt and never stored.
+   the protocol description §3.2 ("Forward secrecy").  proverif -lib hs p3.pv *)
+
+free DK: key [private].
+
+(* Sanity: the leak really happens (expected: false, i.e. reachable). *)
+(* With a phase in the process, attacker(M) and secret x mean "in the last
+   phase", i.e. after the leak. *)
+query attacker(DK).
+
+query attacker(ctrlMsg).
+query secret k_i2r.
+query secret k_r2i.
+
+process
+  ( library(DK)
+  | phase 1; out(c, DK) )

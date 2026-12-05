@@ -1,0 +1,25 @@
+(* P5 (record now, decrypt later, against ECDH): the format-v3 design §2, the
+   first row of its threat table. The attacker can take discrete logarithms
+   (a quantum computer running Shor's algorithm: every recorded P-384 public
+   key gives up its private key), from the start; sessions run in phase 0;
+   in phase 1 DK leaks too (with it the PSK and the room). The control
+   messages and session keys of the phase-0 sessions stay secret: the session
+   keys also depend on the ML-KEM shared secret, which only the initiator's
+   ephemeral seed opens, and that seed is fresh per attempt and never stored.
+   Mutation check (not kept): drop the ML-KEM secret from `extract` and these
+   queries are false.  proverif -lib hs p5.pv *)
+
+reduc forall x: exponent; dlog(exp(g, x)) = x.
+
+free DK: key [private].
+
+(* Sanity: the leak really happens (expected: false, i.e. reachable). *)
+query attacker(DK).
+
+query attacker(ctrlMsg).
+query secret k_i2r.
+query secret k_r2i.
+
+process
+  ( library(DK)
+  | phase 1; out(c, DK) )
