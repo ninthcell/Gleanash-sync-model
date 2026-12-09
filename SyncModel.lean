@@ -24,6 +24,7 @@ import SyncModel.EpochIds
 import SyncModel.Follow
 import SyncModel.Secrecy
 import SyncModel.Branches
+import SyncModel.Dominance
 import SyncModel.EpochStore
 import SyncModel.Dedupe
 import SyncModel.Locks
@@ -38,3 +39,4 @@ import SyncModel.Joint
 import SyncModel.KindM
 import SyncModel.KeyEpochs
 import SyncModel.Segments
+import SyncModel.EpochIssueSplit

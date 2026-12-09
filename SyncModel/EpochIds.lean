@@ -23,7 +23,8 @@ collide), the label is a function `L : W → E`, and:
   G1).
 - `IStep`: `Epochs.Step` with honest commits labelled `L w = ep m`, the
   guard `IAdm` on sync and forward, and forwarding from **any** replica a
-  member left behind (no rule `fwd`: sibling branches included).
+  member left behind, whatever epoch the sender is in now (no rule `fwd`:
+  sibling branches included).
 
 Every `IStep` is an `Epochs.Step` (with any forwarding allowed) as long as
 `lab = num ∘ L` (`IStep.step`), so `Amb` and the non-forwarding cases of
@@ -59,7 +60,8 @@ def IAdm (s : Sys M W E D P) (f : E) (w : W) : Prop :=
 
 /-- `Epochs.Step` with labels that are epoch ids: commits are labelled with
 the writer's epoch, the guard is `IAdm`, and a member may forward any
-replica it left behind, from its own path or from another branch. -/
+replica it left behind, from its own path or from another branch, to a device
+in any epoch. -/
 inductive IStep : Sys M W E D P → Sys M W E D P → Prop
   | commit {s : Sys M W E D P} {m : M} {w : W} :
       m ∉ Ω.bad → Mem Ω s (s.ep m) m → Ω.wauth w = m → Ω.wtime w = s.clock →
@@ -84,7 +86,7 @@ inductive IStep : Sys M W E D P → Sys M W E D P → Prop
       i ∉ Ω.bad → p ∉ Ω.bad → Mem Ω s (s.ep i) i → (∀ f, ¬ Mem Ω s f p) →
       IStep s (pairS s i p)
   | forward {s : Sys M W E D P} {x y : M} {o : E} {S : Set W} {Vs : Set D} :
-      x ∉ Ω.bad → y ∉ Ω.bad → s.ep x = s.ep y → S ⊆ {w | (o, w) ∈ s.old x} →
+      x ∉ Ω.bad → y ∉ Ω.bad → S ⊆ {w | (o, w) ∈ s.old x} →
       (∀ w ∈ S, IAdm Ω L s (s.ep y) w) → IStep s (recv Ω s y S Vs)
 
 inductive IReach : Sys M W E D P → Prop
@@ -140,13 +142,13 @@ theorem IStep.step (hL : ∀ w, Ω.lab w = Ω.num (L w)) {s s' : Sys M W E D P} 
   | follow hd hm => exact Step.follow hd hm
   | admit hb hii hd hp hpr => exact Step.admit hb hii hd hp hpr
   | pair hb hpb hii hnot => exact Step.pair hb hpb hii hnot
-  | forward hx hy hxy hS hg => exact Step.forward hx hy hxy hS trivial (fun w hw => (hg w hw).adm hL ha)
+  | forward hx hy hS hg => exact Step.forward hx hy hS trivial (fun w hw => (hg w hw).adm hL ha)
 
 /-- Every non-forwarding `IStep` is an `Epochs.Step` with no forwarding at all. -/
 theorem IStep.step0 (hL : ∀ w, Ω.lab w = Ω.num (L w)) {s s' : Sys M W E D P} (ha : Amb Ω s)
     (h : IStep Ω L s s') :
     Step Ω (fun _ _ _ => False) s s' ∨
-      ∃ x y o S Vs, x ∉ Ω.bad ∧ y ∉ Ω.bad ∧ s.ep x = s.ep y ∧ S ⊆ {w | (o, w) ∈ s.old x} ∧
+      ∃ x y o S Vs, x ∉ Ω.bad ∧ y ∉ Ω.bad ∧ S ⊆ {w | (o, w) ∈ s.old x} ∧
         (∀ w ∈ S, IAdm Ω L s (s.ep y) w) ∧ s' = recv Ω s y S Vs := by
   cases h with
   | commit hb hm hwa hwt hlab hdot hpairs => exact Or.inl (Step.commit hb hm hwa hwt (by rw [hL, hlab]) hdot hpairs)
@@ -156,7 +158,7 @@ theorem IStep.step0 (hL : ∀ w, Ω.lab w = Ω.num (L w)) {s s' : Sys M W E D P}
   | follow hd hm => exact Or.inl (Step.follow hd hm)
   | admit hb hii hd hp hpr => exact Or.inl (Step.admit hb hii hd hp hpr)
   | pair hb hpb hii hnot => exact Or.inl (Step.pair hb hpb hii hnot)
-  | @forward x y o S Vs hx hy hxy hS hg => exact Or.inr ⟨x, y, o, S, Vs, hx, hy, hxy, hS, hg, rfl⟩
+  | @forward x y o S Vs hx hy hS hg => exact Or.inr ⟨x, y, o, S, Vs, hx, hy, hS, hg, rfl⟩
 
 theorem IReach.reach (hL : ∀ w, Ω.lab w = Ω.num (L w)) {s : Sys M W E D P} (h : IReach Ω L s) :
     Reach Ω (fun _ _ _ => True) s := by
@@ -208,7 +210,7 @@ theorem IStep.labels (hL : ∀ w, Ω.lab w = Ω.num (L w)) {s s' : Sys M W E D P
       · have hf : f = s.ep x := hra.1.resolve_right hx
         exact hf ▸ hguard hx w' hw'
     · simp only [recv, Function.update_of_ne hxa] at hw'; exact hi x hx w' hw'
-  | @forward x y o S Vs hx hy hxy hS hguard =>
+  | @forward x y o S Vs hx hy hS hguard =>
     refine ⟨?_, holdm⟩
     intro z hz w' hw'
     by_cases hzy : z = y
@@ -329,7 +331,7 @@ theorem IReach.inv2 (hL : ∀ w, Ω.lab w = Ω.num (L w)) (h0 : ¬ Ω.lax0) (hba
       have : d1 = d0 := by
         have := hdoc e' d1 h; rw [hd0] at this; cases this; rfl
       subst this
-      rcases hst.step0 hL ha with h0' | ⟨x, y, o, S, Vs, hx, hy, hxy, hS, hg, rfl⟩
+      rcases hst.step0 hL ha with h0' | ⟨x, y, o, S, Vs, hx, hy, hS, hg, rfl⟩
       · exact h0'.inv2 H ha h (ih h)
       · exact forward_inv2 hC ha ho h (fun p hp => Or.inr hp) (ih h) hx hS hg
 
@@ -478,7 +480,7 @@ theorem dot_under_cut_id :
     simp at hw; subst hw; left; simp [LC]
   · exact IStep.follow (d := rk {0, 1} {20} {4} 1) hd4
       (Or.inr (Or.inl ⟨_, hd4, by simp [rk]⟩))
-  · refine IStep.forward (x := 1) (o := 0) (by simp [wC]) (by simp [wC]) rfl ?_ ?_
+  · refine IStep.forward (x := 1) (o := 0) (by simp [wC]) (by simp [wC]) ?_ ?_
     · intro w hw; simp at hw; subst hw
       simp [c5, followS, c4, recv, c3, mk, c2, issueS, c1, init, wC]
     · intro w hw; simp at hw; subst hw

@@ -46,8 +46,10 @@ empty replica in an epoch that lists or admitted the device, the old
 replica kept aside); `admit` (a member of an epoch admits a member of the
 previous epoch the rekey did not remove); `pair` (a new device joins the
 introducer's epoch); and `forward` (a member sends a replica it left behind
-into its current room: a bug or an old backup, the case the guard exists
-for), allowed by a rule `fwd`.
+to a device, which takes it into the epoch it is in), allowed by a rule `fwd`.
+The sender may be in any epoch: besides a bug or an old backup (the case the
+guard exists for), this is a device that kept the replica of an epoch it left
+and hands it to who is there now, or takes it back itself on returning.
 
 Results:
 - `r2_exclusion` (**R2**, no forwarding): every write of a removed device
@@ -196,7 +198,7 @@ section Steps
 variable {M W E D P : Type} [DecidableEq M] [DecidableEq E] (Ω : World M W E D P)
 
 /-- One step. `fwd s y o`: device `y` may be sent a replica left behind in
-epoch `o` (by a member in the same room). -/
+epoch `o` (by whoever left it, in whatever epoch that device is now). -/
 inductive Step (fwd : Sys M W E D P → M → E → Prop) : Sys M W E D P → Sys M W E D P → Prop
   | commit {s : Sys M W E D P} {m : M} {w : W} :
       m ∉ Ω.bad → Mem Ω s (s.ep m) m → Ω.wauth w = m → Ω.wtime w = s.clock →
@@ -221,7 +223,7 @@ inductive Step (fwd : Sys M W E D P → M → E → Prop) : Sys M W E D P → Sy
       i ∉ Ω.bad → p ∉ Ω.bad → Mem Ω s (s.ep i) i → (∀ f, ¬ Mem Ω s f p) →
       Step fwd s (pairS s i p)
   | forward {s : Sys M W E D P} {x y : M} {o : E} {S : Set W} {Vs : Set D} :
-      x ∉ Ω.bad → y ∉ Ω.bad → s.ep x = s.ep y → S ⊆ {w | (o, w) ∈ s.old x} → fwd s y o →
+      x ∉ Ω.bad → y ∉ Ω.bad → S ⊆ {w | (o, w) ∈ s.old x} → fwd s y o →
       (∀ w ∈ S, Adm Ω s (s.ep y) w) → Step fwd s (recv Ω s y S Vs)
 
 inductive Reach (fwd : Sys M W E D P → M → E → Prop) : Sys M W E D P → Prop
@@ -542,7 +544,7 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
         · have hf : f = s.ep x := hra.1.resolve_right hxb
           exact hf ▸ (hguard hxb w' hw').lab
       · simp only [recv, Function.update_of_ne hx] at hw' ⊢; exact ha.lab_ok x hxb w' hw'
-  | @forward x y o S Vs hx hy hxy hS hf hguard =>
+  | @forward x y o S Vs hx hy hS hf hguard =>
     refine ⟨ha.g_none, ha.ep_ok, ha.old_ok, ha.frm_ok, ha.num_ok, ha.at_mem, ha.adm_new, ?_, ?_,
       ha.log_ok, ha.doc_time, ha.doc_base, ha.doc_mem, ha.cut_mono, ?_, ha.lab_old,
       fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk⟩
@@ -1044,7 +1046,7 @@ theorem Step.inv2 (H : Hyp Ω fwd d0 F Pre) {s s' : Sys M W E D P} (ha : Amb Ω 
         · exact Or.inl h
         · exact Or.inr (Or.inl h)
         · simp only [pairS, Function.update_of_ne hfi] at h; exact Or.inr (Or.inr h)
-  | @forward x y o S Vs hx hy hxy hS hf hguard =>
+  | @forward x y o S Vs hx hy hS hf hguard =>
     refine ⟨?_, hi.good_old, hi.out_mem⟩
     intro z hz w' hw'
     by_cases hzy : z = y
@@ -1187,8 +1189,9 @@ theorem r2_exclusion {s : Sys M W E D P} (hr : Reach Ω (fun _ _ _ => False) s)
     · exact h hx
     · exact h.elim
 
-/-- **R2 with forwarding** (a member sends a replica it left behind into its
-new room: a bug, an old backup; the epoch guard must keep it out). Under
+/-- **R2 with forwarding** (a member, in any epoch, sends a replica it left
+behind to another: a bug, an old backup, or a kept replica handed back; the
+epoch guard decides what of it gets in). Under
 (HB) the forwarded replica's epoch is on the receiver's path, (HL) with the
 code's epoch-0 rule removed devices' labels are not above the removal's
 epoch, (HC) no write made after the rekey carries a dot its cut covers: no
@@ -1258,7 +1261,7 @@ theorem Step.hadm (h0 : ¬ Ω.lax0) {s s' : Sys M W E D P} (ha : Amb Ω s) (hst 
       · have hf : f = s.ep x := hra.1.resolve_right hx
         exact hf ▸ hguard hx w' hw'
     · simp only [recv, Function.update_of_ne hxa] at hw'; exact hi x hx w' hw'
-  | @forward x y o S Vs hx hy hxy hS hf hguard =>
+  | @forward x y o S Vs hx hy hS hf hguard =>
     intro z hz w' hw'
     by_cases hzy : z = y
     · subst hzy
@@ -1376,7 +1379,7 @@ theorem forged_tag :
       (by simp [a2, mk]) (fun _ w hw => Or.inl ⟨trivial, trivial, rfl⟩)
   · refine Step.follow (d := rk {0, 1} ∅ ∅ 0) (by simpa [a3, a2, recv, mk] using hd)
       (Or.inr (Or.inl ⟨_, by simpa [a3, a2, recv, mk] using hd, by simp [rk]⟩))
-  · refine Step.forward (x := 1) (o := 0) (by simp [wA]) (by simp [wA]) rfl ?_ ?_ ?_
+  · refine Step.forward (x := 1) (o := 0) (by simp [wA]) (by simp [wA]) ?_ ?_ ?_
     · intro w hw; simp at hw; subst hw
       simp [a4, followS, a3, recv, a2, mk, a1, issueS, init, wA]
     · show Under a4.doc 0 (a4.ep 1)
@@ -1460,7 +1463,7 @@ theorem sibling :
           simp [b4, issueS, b3, recv, b2, mk, b1, init, wB])
   · exact Step.follow (d := rk {0, 3} ∅ ∅ 0) (by simpa [b5, mk, b4, issueS, b3, b2, recv] using hd)
       (Or.inr (Or.inl ⟨_, hd5, by simp [rk]⟩))
-  · refine Step.forward (x := 3) (o := 2) (by simp [wB]) (by simp [wB]) rfl ?_ trivial ?_
+  · refine Step.forward (x := 3) (o := 2) (by simp [wB]) (by simp [wB]) ?_ trivial ?_
     · intro w hw; simp at hw; subst hw
       simp [b6, followS, b5, mk, b4, issueS]
     · intro w hw; simp at hw; subst hw
@@ -1523,7 +1526,7 @@ theorem dot_under_cut :
     simp at hw; subst hw; right; left; simp [wC, num1]
   · exact Step.follow (d := rk {0, 1} {20} {4} 1) hd4
       (Or.inr (Or.inl ⟨_, hd4, by simp [rk]⟩))
-  · refine Step.forward (x := 1) (o := 0) (by simp [wC]) (by simp [wC]) rfl ?_ ?_ ?_
+  · refine Step.forward (x := 1) (o := 0) (by simp [wC]) (by simp [wC]) ?_ ?_ ?_
     · intro w hw; simp at hw; subst hw
       simp [c5, followS, c4, recv, c3, mk, c2, issueS, c1, init, wC]
     · show Under c5.doc 0 (c5.ep 1)
