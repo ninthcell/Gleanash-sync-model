@@ -22,7 +22,7 @@ Gleanash 是一个没有服务器的端到端加密图片库。同一个图库�
 | 相同内容显示为一项 | 合并重复项会不会丢失或复活什么? | `Dedupe` | G1–G8 |
 | 移除设备 | 设备被断开、密钥轮换之后,它还能读什么、写什么? | `Epochs`、`EpochIds`、`Follow`、`Secrecy`、`Branches`、`EpochStore` | R1–R6 |
 | 文件格式 | 把文件按分段封存,等同于整体封存 | `Segments` | |
-| 握手与配对 | 对等端认证、前向保密、配对、混合密钥交换 | `proverif/*.pv` | P1–P6 |
+| 握手与配对 | 对等端认证、前向保密、配对、ML-KEM 被攻破的情形 | `proverif/*.pv` | P1–P5 |
 
 Lean 文件在 `SyncModel/` 中。`SyncModel.lean` 导入除 `Segments` 之外的全部文件,`Segments` 按名字单独构建(`lake build SyncModel.Segments`)。
 
@@ -59,7 +59,7 @@ lake build SyncModel.Segments
 
 ## 检查协议模型
 
-`proverif/` 中是握手(临时 ECDH P-384 与 ML-KEM-1024 的组合)、会话帧和配对的符号模型,为 ProVerif 2.05 文件。`hs.pvl` 是共享库;`p1_p2.pv`(对等端认证、中继所能看到的)、`p3.pv`(前向保密)、`p4.pv` / `p4b.pv`(配对:配对码保密,或攻击者已知配对码)、`p5.pv`(现在记录、以后解密,针对 ECDH)和 `p6.pv`(混合方案的另一半,针对 ML-KEM)。在每个文件里,健全性查询的 `false` 表示“可达”(期望的结果),安全性查询的 `false` 表示找到了攻击。
+`proverif/` 中是握手(临时 ML-KEM-1024 交换与 HPKE psk 模式的密钥调度,没有传统密钥交换)、会话帧和配对的符号模型,为 ProVerif 2.05 文件。`hs.pvl` 是共享库;`p1_p2.pv`(对等端认证、中继所能看到的)、`p3.pv`(前向保密:库密钥日后泄露,已记录的会话仍保密)、`p4.pv` / `p4b.pv`(配对:配对码保密,或攻击者已知配对码)和 `p5.pv`(攻击者能打开任意 ML-KEM 密文,只要库密钥不泄露仍然安全)。握手只使用 ML-KEM-1024,因此 ML-KEM 被攻破且库密钥同时泄露的情形不在范围内。在每个文件里,健全性查询的 `false` 表示“可达”(期望的结果),安全性查询的 `false` 表示找到了攻击。
 
 ```
 proverif/run.sh <proverif 路径> [日志目录]                                # POSIX shell

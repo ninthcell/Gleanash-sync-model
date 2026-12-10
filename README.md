@@ -30,7 +30,7 @@ here is an actual run in which a plausible rule fails.
 | Equal content shown as one entry | Can merging duplicates lose or resurrect anything? | `Dedupe` | G1–G8 |
 | Removing a device | After a device is disconnected and keys rotate, what can it still read or write? | `Epochs`, `EpochIds`, `Follow`, `Secrecy`, `Branches`, `EpochStore` | R1–R6 |
 | File format | Sealing a file as segments equals sealing it whole | `Segments` | |
-| Handshake and pairing | Peer authentication, forward secrecy, pairing, the hybrid key exchange | `proverif/*.pv` | P1–P6 |
+| Handshake and pairing | Peer authentication, forward secrecy, pairing, a broken ML-KEM | `proverif/*.pv` | P1–P5 |
 
 The Lean files are in `SyncModel/`; `SyncModel.lean` imports all of them except `Segments`, which is
 built by name (`lake build SyncModel.Segments`).
@@ -89,11 +89,12 @@ Without the cache a full build takes a long time; with it, under ten minutes on 
 
 ## Check the protocol models
 
-`proverif/` holds the symbolic models of the handshake (ephemeral ECDH P-384 together with ML-KEM-1024),
+`proverif/` holds the symbolic models of the handshake (an ephemeral ML-KEM-1024 exchange and the HPKE psk-mode key schedule; no classical key exchange),
 the session frames and the pairing, as ProVerif 2.05 files: `hs.pvl` is the shared library; `p1_p2.pv`
-(peer authentication, the relay's view), `p3.pv` (forward secrecy), `p4.pv` / `p4b.pv` (pairing, the
-code kept secret or known to the attacker), `p5.pv` (record now, decrypt later, against ECDH) and
-`p6.pv` (the other half of the hybrid, against ML-KEM). In each file a result of `false` on a sanity
+(peer authentication, the relay's view), `p3.pv` (forward secrecy: recorded sessions stay secret when the library key leaks later), `p4.pv` / `p4b.pv` (pairing, the
+code kept secret or known to the attacker) and `p5.pv` (an attacker who can open any ML-KEM ciphertext, as long as the
+library key never leaks). The handshake uses ML-KEM-1024 alone; a broken ML-KEM *and* a leaked library key together
+are not covered. In each file a result of `false` on a sanity
 query means "reachable" (wanted); on a security query it means an attack was found.
 
 ```
