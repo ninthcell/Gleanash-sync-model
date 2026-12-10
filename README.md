@@ -110,3 +110,7 @@ It is generated from the Gleanash source tree by a script that copies the model 
 references to the rest of the source tree out of the comments (only comments change; the script
 checks that), and pushes the result here. Please do not edit the files by hand; they are overwritten
 on the next sync.
+
+## License
+
+Copyright 2026 Ninthcell Studio. Licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE).

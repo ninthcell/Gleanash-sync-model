@@ -12,6 +12,7 @@ import SyncModel.BlobsKey
 import SyncModel.BlobsTunnel
 import SyncModel.BlobsProgress
 import SyncModel.BlobsGrace
+import SyncModel.BlobsHeard
 import SyncModel.EngineInv
 import SyncModel.EngineDigest
 import SyncModel.Identity

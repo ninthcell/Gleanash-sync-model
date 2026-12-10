@@ -71,3 +71,7 @@ pwsh proverif/run.ps1 -ProVerif <proverif.exe のパス> [-LogDir フォルダ] 
 ## このリポジトリの作り方
 
 Gleanash のソースツリーからスクリプトが生成します。モデルのファイルをコピーし、ソースツリーの他の部分を指していたコメントを書き換えてから(変わるのはコメントだけで、スクリプトがそれを検査します)、結果をここに push します。ファイルを手で編集しないでください。次の同期で上書きされます。
+
+## ライセンス
+
+Copyright 2026 Ninthcell Studio. Apache License 2.0 で提供しています。[LICENSE](LICENSE) をご覧ください。

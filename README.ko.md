@@ -71,3 +71,7 @@ pwsh proverif/run.ps1 -ProVerif <proverif.exe 경로> [-LogDir 폴더]       # P
 ## 이 저장소는 어떻게 만들어지나
 
 Gleanash 소스 트리에서 스크립트가 만듭니다. 모델 파일을 복사하고, 소스 트리의 다른 부분을 가리키던 주석을 고쳐 쓴 뒤(바뀌는 것은 주석뿐이며 스크립트가 이를 검사합니다) 결과를 여기에 push합니다. 파일을 손으로 고치지 마세요. 다음 동기화 때 덮어써집니다.
+
+## 라이선스
+
+Copyright 2026 Ninthcell Studio. Apache License 2.0으로 배포합니다. [LICENSE](LICENSE)를 보세요.

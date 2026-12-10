@@ -1590,6 +1590,71 @@ theorem screened_base :
         (Or.inr (Or.inl ⟨rk {0, 1} {30} {6} 1, by simp [d3, issueS, d2, recv, d1, mk, init, rk, wD], by simp [rk]⟩))
   · rintro (⟨_, _, h⟩ | h | ⟨h, _⟩) <;> simp [wD, num1, d4, followS] at h
 
+/-! ### case 373: a write delivered to a remaining member, but not to the issuer,
+is lost for good. Device 2 (honest until removed) writes 7, with the field pair
+1 (a photo it added). Device 1 takes it in. Device 0, which never saw it,
+removes device 2: its cut and base lack 7. Device 1 follows. By `r2_exclusion`
+no replica of the new branch can ever hold pair 1 again, in any continuation:
+the no-forward R2 says every pair of a removed device there is a pair of the
+base. So "lost only if no remaining device received it" (the white paper's
+promise 1 before case 373) is false; the loss condition is "the issuer's cut does
+not cover it" (`EpochStore.gone_after_follow`). The pair was made before the
+rekey (`ptime 1 < time`), so `r2_guard`'s weaker conclusion (base pair, or made
+before the rekey) does admit it: a carry of pre-rekey writes (case 373) fits that
+form, not the no-forward one. -/
+
+def wE : World ℕ ℕ ℕ ℕ ℕ where
+  g := 0
+  num := num1
+  num_g := rfl
+  m0 := {0, 1, 2}
+  bad := ∅
+  dot := fun w => w + 40
+  lab := fun _ => 0
+  tomb := fun _ => False
+  wauth := fun w => if w = 7 then 2 else 1
+  wtime := fun _ => 0
+  pairs := fun w => if w = 7 then {1} else ∅
+  pauth := fun _ => 2
+  ptime := fun _ => 0
+  tomb_pairs := fun _ h => h.elim
+  pairs_time := by intro w p _; simp
+  lax0 := False
+
+def e1 : Sys ℕ ℕ ℕ ℕ ℕ := mk wE (init wE) 2 7
+def e2 : Sys ℕ ℕ ℕ ℕ ℕ := recv wE e1 1 {7} ∅
+def e3 : Sys ℕ ℕ ℕ ℕ ℕ := issueS e2 0 1 {0, 1} {2}
+def e4 : Sys ℕ ℕ ℕ ℕ ℕ := followS e3 1 1
+
+theorem delivered_lost :
+    Reach wE (fun _ _ _ => False) e4 ∧ e4.doc 1 = some (rk {0, 1} ∅ ∅ 1) ∧
+    7 ∈ e2.rep 1 ∧ 1 ∉ (rk {0, 1} ∅ ∅ 1).removed ∧ e4.ep 1 = 1 ∧
+    wE.ptime 1 < (rk {0, 1} ∅ ∅ 1).time ∧
+    ∀ s, Reach wE (fun _ _ _ => False) s → s.doc 1 = some (rk {0, 1} ∅ ∅ 1) →
+      ∀ m, Under s.doc 1 (s.ep m) → ∀ w ∈ s.rep m, 1 ∉ wE.pairs w := by
+  have hd : e3.doc 1 = some (rk {0, 1} ∅ ∅ 1) := by
+    simp [e3, issueS, e2, recv, e1, mk, init, rk, wE]
+  refine ⟨?_, by simpa [e4, followS] using hd, by simp [e2, recv, e1, mk, init, wE],
+    by simp [rk], by simp [e4, followS], by simp [wE, rk], ?_⟩
+  · refine Reach.step (s := e3) (Reach.step (s := e2) (Reach.step (s := e1) (Reach.step Reach.init ?_) ?_) ?_) ?_
+    · exact Step.commit (m := 2) (w := 7) (by simp [wE]) (Or.inl ⟨rfl, by simp [wE]⟩) (by simp [wE])
+        (by simp [wE, init]) (by simp [wE, init, num1]) (by simp [init])
+        (by intro p hp; right; simp [wE, newP, init] at hp ⊢)
+    · refine Step.sync (f := 0) (a := 1) (b := 2) ⟨Or.inl (by simp [e1, mk, init, wE]), Or.inl ⟨rfl, by simp [wE]⟩⟩
+        ⟨Or.inl (by simp [e1, mk, init, wE]), Or.inl ⟨rfl, by simp [wE]⟩⟩
+        (by simp [e1, mk]) (fun _ w hw => ?_)
+      simp at hw; subst hw; right; left; simp [wE, num1]
+    · exact Step.issue (by simp [wE]) (by simp [e2, recv, e1, mk, init]) (by simp [wE])
+        (by simp [wE, num1, e2, recv, e1, mk, init]) (by simp)
+        (by intro x hx; left; simp [e2, recv, e1, mk, init, wE] at hx ⊢; omega)
+        (by intro x hx; left; simp [e2, recv, e1, mk, init, wE] at hx ⊢; omega)
+        (Set.disjoint_left.2 (by simp)) (by intro d hd; simp [e2, recv, e1, mk, init, wE] at hd)
+    · exact Step.follow (d := rk {0, 1} ∅ ∅ 1) hd (Or.inr (Or.inl ⟨_, hd, by simp [rk]⟩))
+  · intro s hs hds m hm w hw hp
+    have := (r2_exclusion hs hds (by simp [wE]) hm hw).2.2 1 hp (by simp [wE, rk])
+    obtain ⟨b, hb, _⟩ := this
+    simp [rk] at hb
+
 end Cex
 
 end SyncModel.Epochs

@@ -71,3 +71,7 @@ pwsh proverif/run.ps1 -ProVerif <proverif.exe 路径> [-LogDir 目录]         #
 ## 本仓库是怎么生成的
 
 它由脚本从 Gleanash 源码树生成:复制模型文件,把注释中指向源码树其他部分的引用改写掉(只有注释会变,脚本会检查这一点),然后把结果推送到这里。请不要手工编辑这些文件,下次同步会覆盖它们。
+
+## 许可证
+
+Copyright 2026 Ninthcell Studio。以 Apache License 2.0 发布,详见 [LICENSE](LICENSE)。
