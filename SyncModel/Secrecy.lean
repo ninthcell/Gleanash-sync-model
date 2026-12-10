@@ -6,9 +6,9 @@ import Mathlib.Tactic
 
 A Dolev–Yao term algebra for the key material of §13 (the membership code,
 the key chain): epoch library keys `DK_e` (`key e`), each device's
-ECDH private key (`priv d`, never leaves the device), wraps to a device
-(`wrap d m`: ECDH(ephemeral, pub d) → HKDF → AES-GCM, opens only with
-`priv d`), symmetric seals (`enc e m`: AES-GCM under `DK_e`, opens only with
+recipient private key (`priv d`, never leaves the device), wraps to a device
+(`wrap d m`: HPKE base mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM,
+format v4; opens only with `priv d`), symmetric seals (`enc e m`: AES-GCM under `DK_e`, opens only with
 `key e`), plaintexts (`data x`) and pairs. A forward link
 `seal(DK_prev, DK_next)` is `enc prev (key next)`: it opens with the *older*
 key. (H1, H2: a enc or wrap opens only with its key; nothing else is

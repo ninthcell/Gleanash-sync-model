@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rerun every ProVerif query of P1-P4.
+# Rerun every ProVerif query of P1-P5.
 #   verify/proverif/run.sh <path to proverif> [log dir]
 # Prints each file's RESULT lines and time; exit 1 if a result differs from
 # the expected one (same table as run.ps1; per-query timing: run.ps1 -PerQuery).
@@ -14,8 +14,7 @@ for spec in "p1_p2:false,false,false,false,true,true,true,true,true,true,true,tr
             "p3:false,true,true,true" \
             "p4:false,true,true,true,true,false,true" \
             "p4b:false,false,false,true,false,true,false" \
-            "p5:false,true,true,true" \
-            "p6:false,true,true,true"; do
+            "p5:true,true,true,true"; do
   f=${spec%%:*}; want=${spec#*:}
   log="$logs/$f.log"
   t0=$(date +%s.%N 2>/dev/null || date +%s)

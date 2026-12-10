@@ -1,5 +1,7 @@
 (* Gleanash peer handshake, session frames and pairing: shared declarations,
-   format v3 (the format-v3 design §2): ephemeral ECDH P-384 and ML-KEM-1024.
+   format v4 (the format-v3 design, the design §4.2): an
+   ephemeral ML-KEM-1024 exchange through the HPKE (RFC 9180) psk-mode key
+   schedule, export-only; no ECDH.
    the protocol description §2.1 (room, PSK), §2.3 (peer id), §2.4 (pairing room),
    §3 (handshake), §4 (session frames), §9 (pairing). The code is the truth:
    the handshake (frames, transcript, key schedule), the key derivation, the
@@ -7,18 +9,11 @@
    Run: ./run.sh <proverif>  or  proverif -lib hs <file>.pv *)
 
 type key.
-type G.
-type exponent.
 type nonce.
 
 free c: channel.
 
 (* ---------------------------------------------------------------- primitives *)
-
-(* ECDH P-384 as Diffie-Hellman over a group (the handshake's `ecdh`) *)
-const g: G [data].
-fun exp(G, exponent): G.
-equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
 
 (* ML-KEM-1024 as an abstract KEM: the initiator's ephemeral key `s` (a
    seed), its encapsulation key ek(s); the responder encapsulates with fresh
@@ -33,14 +28,15 @@ fun encss(bitstring, nonce): bitstring.
 reduc forall s: kseed, m: nonce; decap(s, encct(ek(s), m)) = encss(ek(s), m).
 
 (* HKDF and HMAC as one-way functions (HKDF-SHA384, HMAC-SHA384) *)
-fun hkdf(key, bitstring): key.                          (* HKDF-Expand(prk, label); also the room / PSK derivations *)
+fun hkdf(key, bitstring): key.                          (* HKDF-Expand / HPKE Export; also the room / PSK derivations *)
 fun mac(key, bitstring): bitstring.                     (* HMAC-SHA384: INIT tag (PSK), RESP / FIN (confirmation keys) *)
-fun smac(key, bitstring): key.                          (* spsk = HMAC-SHA384(PSK, "gleanash v3 session psk" ‖ th2), never sent *)
-fun extract(key, G, bitstring): key.                    (* prk = HKDF-Extract(salt = spsk, ikm = ss_p384 ‖ ss_mlkem) *)
+fun smac(key, bitstring): key.                          (* psk_hs = HMAC-SHA384(PSK, "gleanash v4 session psk" ‖ th1), never sent *)
+fun hpks(key, bitstring, bitstring): key.               (* HPKE KeySchedule(mode_psk, ss, info, psk = psk_hs, psk_id): the exporter secret;
+                                                           its outputs are hkdf(exp, (label, th2)) = Export(label ‖ th2) *)
 fun room16(key): bitstring.                             (* hex(k[0..16]): the relay-visible room id *)
 fun trunc12(bitstring): bitstring.                      (* peer id = b64url(HMAC(..)[0..12]) *)
-fun h1(bitstring, bitstring, bitstring, nonce, G, bitstring): bitstring.   (* th1 = SHA384("gleanash hs1 v3" ‖ room16 ‖ lp(id_i) ‖ lp(id_r) ‖ sid_i ‖ eph_i ‖ ek_i) *)
-fun h2(bitstring, nonce, G, bitstring): bitstring.      (* th2 = SHA384("gleanash hs2 v3" ‖ th1 ‖ sid_r ‖ eph_r ‖ ct) *)
+fun h1(bitstring, bitstring, bitstring, nonce, bitstring): bitstring.   (* th1 = SHA384("gleanash hs1 v4" ‖ room16 ‖ lp(id_i) ‖ lp(id_r) ‖ sid_i ‖ ek_i) *)
+fun h2(bitstring, nonce, bitstring): bitstring.         (* th2 = SHA384("gleanash hs2 v4" ‖ th1 ‖ sid_r ‖ enc) *)
 fun tagOf(bitstring): bitstring.                        (* tag = th2[0..4] *)
 fun keyToBits(key): bitstring [typeConverter].
 
@@ -51,15 +47,15 @@ reduc forall k: key, n: bitstring, a: bitstring, m: bitstring;
   adec(k, n, a, aenc(k, n, a, m)) = m.
 
 (* Labels: distinct constants = distinct strings *)
-const l_room: bitstring.   (* "gleanash v3 room" *)
-const l_peer: bitstring.   (* "gleanash v3 peer" *)
+const l_room: bitstring.   (* "gleanash v4 room" *)
+const l_peer: bitstring.   (* "gleanash v4 peer" *)
 const l_devtag: bitstring. (* "gleanash devtag:" *)
-const l_i2r: bitstring.    (* "gleanash v3 i2r" *)
-const l_r2i: bitstring.    (* "gleanash v3 r2i" *)
-const l_ci: bitstring.     (* "gleanash v3 conf i" *)
-const l_cr: bitstring.     (* "gleanash v3 conf r" *)
-const l_proom: bitstring.  (* "gleanash v3 pair room" *)
-const l_ppsk: bitstring.   (* "gleanash v3 pair psk" *)
+const l_i2r: bitstring.    (* "gleanash v4 i2r" *)
+const l_r2i: bitstring.    (* "gleanash v4 r2i" *)
+const l_ci: bitstring.     (* "gleanash v4 conf i" *)
+const l_cr: bitstring.     (* "gleanash v4 conf r" *)
+const l_proom: bitstring.  (* "gleanash v4 pair room" *)
+const l_ppsk: bitstring.   (* "gleanash v4 pair psk" *)
 
 (* Frame headers (the frame layer): kind byte, nonce prefix, public counters *)
 const kData: bitstring.    (* 0x10 *)
@@ -128,45 +124,43 @@ let recvFrames(k: key, tag: bitstring) =
 let initiator(psk: key, room: bitstring, id_i: bitstring) =
   in(c, id_r: bitstring);
   if id_r <> id_i then
-  new sid_i: nonce; new x: exponent; new s: kseed;
-  let eph_i = exp(g, x) in
+  new sid_i: nonce; new s: kseed;
   let ek_i = ek(s) in
-  let th1 = h1(room, id_i, id_r, sid_i, eph_i, ek_i) in
-  out(c, (id_i, id_r, sid_i, eph_i, ek_i, mac(psk, th1)));                 (* INIT *)
-  in(c, (=sid_i, sid_r: nonce, eph_r: G, ct: bitstring, m2: bitstring));   (* RESP *)
+  let th1 = h1(room, id_i, id_r, sid_i, ek_i) in
+  out(c, (id_i, id_r, sid_i, ek_i, mac(psk, th1)));                        (* INIT *)
+  in(c, (=sid_i, sid_r: nonce, ct: bitstring, m2: bitstring));             (* RESP *)
   let ss = decap(s, ct) in
-  let th2 = h2(th1, sid_r, eph_r, ct) in
-  let prk = extract(smac(psk, th2), exp(eph_r, x), ss) in
-  if m2 = mac(hkdf(prk, l_cr), th2) then
+  let th2 = h2(th1, sid_r, ct) in
+  let prk = hpks(smac(psk, th1), ss, (th1, sid_r)) in
+  if m2 = mac(hkdf(prk, (l_cr, th2)), th2) then
   (* The session keys exist only for an accepted RESP (the handshake `finish`
      derives them first but drops them on BadMac); binding them before the
      check would make `query secret k_i2r` cover keys of rejected runs with
-     the attacker's eph_r, which nobody ever uses. *)
-  let k_i2r = hkdf(prk, l_i2r) in
-  let k_r2i = hkdf(prk, l_r2i) in
+     the attacker's ct, which nobody ever uses. *)
+  let k_i2r = hkdf(prk, (l_i2r, th2)) in
+  let k_r2i = hkdf(prk, (l_r2i, th2)) in
   event InitAccept(id_i, id_r, th2, k_i2r, k_r2i);
   event InitFinish(id_i, id_r, th2, k_i2r, k_r2i);
-  out(c, (sid_i, sid_r, mac(hkdf(prk, l_ci), th2)));                       (* FIN *)
+  out(c, (sid_i, sid_r, mac(hkdf(prk, (l_ci, th2)), th2)));                (* FIN *)
   ( sendFrames(k_i2r, tagOf(th2)) | recvFrames(k_r2i, tagOf(th2)) ).
 
 (* Responder with relay id id_r; INIT's sender id as the relay states it
    (the handshake `respond`, `confirm`). *)
 let responder(psk: key, room: bitstring, id_r: bitstring) =
-  in(c, (id_i: bitstring, =id_r, sid_i: nonce, eph_i: G, ek_i: bitstring, m1: bitstring));
+  in(c, (id_i: bitstring, =id_r, sid_i: nonce, ek_i: bitstring, m1: bitstring));
   if id_i <> id_r then
-  let th1 = h1(room, id_i, id_r, sid_i, eph_i, ek_i) in
+  let th1 = h1(room, id_i, id_r, sid_i, ek_i) in
   if m1 = mac(psk, th1) then
-  new sid_r: nonce; new y: exponent; new mm: nonce;
-  let eph_r = exp(g, y) in
+  new sid_r: nonce; new mm: nonce;
   let ct = encct(ek_i, mm) in
-  let th2 = h2(th1, sid_r, eph_r, ct) in
-  let prk = extract(smac(psk, th2), exp(eph_i, y), encss(ek_i, mm)) in
-  let k_i2r = hkdf(prk, l_i2r) in
-  let k_r2i = hkdf(prk, l_r2i) in
+  let th2 = h2(th1, sid_r, ct) in
+  let prk = hpks(smac(psk, th1), encss(ek_i, mm), (th1, sid_r)) in
+  let k_i2r = hkdf(prk, (l_i2r, th2)) in
+  let k_r2i = hkdf(prk, (l_r2i, th2)) in
   event RespStart(id_i, id_r, th2, k_i2r, k_r2i);
-  out(c, (sid_i, sid_r, eph_r, ct, mac(hkdf(prk, l_cr), th2)));            (* RESP *)
+  out(c, (sid_i, sid_r, ct, mac(hkdf(prk, (l_cr, th2)), th2)));            (* RESP *)
   in(c, (=sid_i, =sid_r, m3: bitstring));                                  (* FIN *)
-  if m3 = mac(hkdf(prk, l_ci), th2) then
+  if m3 = mac(hkdf(prk, (l_ci, th2)), th2) then
   event RespAccept(id_i, id_r, th2, k_i2r, k_r2i);
   ( sendFrames(k_r2i, tagOf(th2)) | recvFrames(k_i2r, tagOf(th2)) ).
 
@@ -185,7 +179,7 @@ let library(dk: key) =
 
 (* ---------------------------------------------------------------- pairing (§9) *)
 
-fun pbkdf(bitstring): key.                     (* K = PBKDF2-HMAC-SHA384(code, "gleanash pair v3", 200000) *)
+fun pbkdf(bitstring): key.                     (* K = PBKDF2-HMAC-SHA384(code, "gleanash pair v4", 200000) *)
 fun kek(bitstring): key.                       (* HKDF-SHA384(PBKDF2-HMAC-SHA384(password, salt, iter)): wraps DK *)
 fun senc(key, bitstring): bitstring.           (* wrapped_dk (AES-GCM under the KEK) *)
 reduc forall k: key, m: bitstring; sdec(k, senc(k, m)) = m.
@@ -199,43 +193,41 @@ event NewGotDK(key).
    use"), serves the first authenticated pair_hello with pair_bundle: DK
    still wrapped by the library password. *)
 let offer(ppsk: key, proom: bitstring, id_r: bitstring, wrapped: bitstring) =
-  in(c, (id_i: bitstring, =id_r, sid_i: nonce, eph_i: G, ek_i: bitstring, m1: bitstring));
+  in(c, (id_i: bitstring, =id_r, sid_i: nonce, ek_i: bitstring, m1: bitstring));
   if id_i <> id_r then
-  let th1 = h1(proom, id_i, id_r, sid_i, eph_i, ek_i) in
+  let th1 = h1(proom, id_i, id_r, sid_i, ek_i) in
   if m1 = mac(ppsk, th1) then
-  new sid_r: nonce; new y: exponent; new mm: nonce;
-  let eph_r = exp(g, y) in
+  new sid_r: nonce; new mm: nonce;
   let ct = encct(ek_i, mm) in
-  let th2 = h2(th1, sid_r, eph_r, ct) in
-  let prk = extract(smac(ppsk, th2), exp(eph_i, y), encss(ek_i, mm)) in
+  let th2 = h2(th1, sid_r, ct) in
+  let prk = hpks(smac(ppsk, th1), encss(ek_i, mm), (th1, sid_r)) in
   let tag = tagOf(th2) in
-  out(c, (sid_i, sid_r, eph_r, ct, mac(hkdf(prk, l_cr), th2)));
+  out(c, (sid_i, sid_r, ct, mac(hkdf(prk, (l_cr, th2)), th2)));
   in(c, (=sid_i, =sid_r, m3: bitstring));
-  if m3 = mac(hkdf(prk, l_ci), th2) then
+  if m3 = mac(hkdf(prk, (l_ci, th2)), th2) then
   in(c, (=kData, =tag, n1: bitstring, e1: bitstring));
-  if adec(hkdf(prk, l_i2r), (pStream, n1), (kData, tag, n1), e1) = helloMsg then  (* pair_hello *)
+  if adec(hkdf(prk, (l_i2r, th2)), (pStream, n1), (kData, tag, n1), e1) = helloMsg then  (* pair_hello *)
   event OfferServed(th2);
-  out(c, (kData, tag, seq0, aenc(hkdf(prk, l_r2i), (pStream, seq0), (kData, tag, seq0), wrapped))).  (* pair_bundle *)
+  out(c, (kData, tag, seq0, aenc(hkdf(prk, (l_r2i, th2)), (pStream, seq0), (kData, tag, seq0), wrapped))).  (* pair_bundle *)
 
 (* The new device: initiator; then asks the user for the password. *)
 let joiner(ppsk: key, proom: bitstring, id_i: bitstring, pw: bitstring) =
   in(c, id_r: bitstring);
   if id_r <> id_i then
-  new sid_i: nonce; new x: exponent; new s: kseed;
-  let eph_i = exp(g, x) in
+  new sid_i: nonce; new s: kseed;
   let ek_i = ek(s) in
-  let th1 = h1(proom, id_i, id_r, sid_i, eph_i, ek_i) in
-  out(c, (id_i, id_r, sid_i, eph_i, ek_i, mac(ppsk, th1)));
-  in(c, (=sid_i, sid_r: nonce, eph_r: G, ct: bitstring, m2: bitstring));
+  let th1 = h1(proom, id_i, id_r, sid_i, ek_i) in
+  out(c, (id_i, id_r, sid_i, ek_i, mac(ppsk, th1)));
+  in(c, (=sid_i, sid_r: nonce, ct: bitstring, m2: bitstring));
   let ss = decap(s, ct) in
-  let th2 = h2(th1, sid_r, eph_r, ct) in
-  let prk = extract(smac(ppsk, th2), exp(eph_r, x), ss) in
+  let th2 = h2(th1, sid_r, ct) in
+  let prk = hpks(smac(ppsk, th1), ss, (th1, sid_r)) in
   let tag = tagOf(th2) in
-  if m2 = mac(hkdf(prk, l_cr), th2) then
-  out(c, (sid_i, sid_r, mac(hkdf(prk, l_ci), th2)));
-  out(c, (kData, tag, seq0, aenc(hkdf(prk, l_i2r), (pStream, seq0), (kData, tag, seq0), helloMsg)));
+  if m2 = mac(hkdf(prk, (l_cr, th2)), th2) then
+  out(c, (sid_i, sid_r, mac(hkdf(prk, (l_ci, th2)), th2)));
+  out(c, (kData, tag, seq0, aenc(hkdf(prk, (l_i2r, th2)), (pStream, seq0), (kData, tag, seq0), helloMsg)));
   in(c, (=kData, =tag, n2: bitstring, e2: bitstring));
-  let b = adec(hkdf(prk, l_r2i), (pStream, n2), (kData, tag, n2), e2) in
+  let b = adec(hkdf(prk, (l_r2i, th2)), (pStream, n2), (kData, tag, n2), e2) in
   event NewGotBundle(th2);
   let keyToBits(dk) = sdec(kek(pw), b) in
   event NewGotDK(dk).

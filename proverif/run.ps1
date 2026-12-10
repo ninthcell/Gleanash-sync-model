@@ -1,4 +1,4 @@
-# Rerun every ProVerif query of P1-P6.
+# Rerun every ProVerif query of P1-P5.
 #   pwsh verify/proverif/run.ps1 -ProVerif <path to proverif(.exe)> [-LogDir <dir>] [-PerQuery]
 # Prints each file's RESULT lines and time; full logs go to -LogDir (default: TEMP\gleanash-pv).
 # -PerQuery also runs every query alone (a copy of the file with the other
@@ -21,8 +21,7 @@ $expected = [ordered]@{
   'p3'    = @('false', 'true', 'true', 'true')
   'p4'    = @('false', 'true', 'true', 'true', 'true', 'false', 'true')
   'p4b'   = @('false', 'false', 'false', 'true', 'false', 'true', 'false')
-  'p5'    = @('false', 'true', 'true', 'true')
-  'p6'    = @('false', 'true', 'true', 'true')
+  'p5'    = @('true', 'true', 'true', 'true')
 }
 
 function Invoke-PV([string]$file, [string]$log) {

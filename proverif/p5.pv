@@ -1,25 +1,21 @@
-(* P5 (record now, decrypt later, against ECDH): the format-v3 design §2, the
-   first row of its threat table. The attacker can take discrete logarithms
-   (a quantum computer running Shor's algorithm: every recorded P-384 public
-   key gives up its private key), from the start; sessions run in phase 0;
-   in phase 1 DK leaks too (with it the PSK and the room). The control
-   messages and session keys of the phase-0 sessions stay secret: the session
-   keys also depend on the ML-KEM shared secret, which only the initiator's
-   ephemeral seed opens, and that seed is fresh per attempt and never stored.
-   Mutation check (not kept): drop the ML-KEM secret from `extract` and these
-   queries are false.  proverif -lib hs p5.pv *)
+(* P5 (a broken ML-KEM alone is not enough): the attacker can open any
+   ML-KEM ciphertext (an implementation flaw, or the lattice assumption
+   falling) from the start, but DK (and so the PSK) never leaks. The control
+   messages and session keys stay secret: the HPKE psk-mode key schedule
+   also takes the PSK input psk_hs, which only a holder of the library's PSK
+   computes. What format v4 gave up against v3 (the design
+   §4.1-§4.2): a broken ML-KEM *and* a leaked DK together open recorded
+   sessions; v3's P6 needed the P-384 ECDH broken as well.
+   Mutation check (not kept): drop psk_hs from `hpks` and these queries are
+   false.  proverif -lib hs p5.pv *)
 
-reduc forall x: exponent; dlog(exp(g, x)) = x.
+reduc forall p: bitstring, m: nonce; kembreak(encct(p, m)) = encss(p, m).
 
 free DK: key [private].
 
-(* Sanity: the leak really happens (expected: false, i.e. reachable). *)
 query attacker(DK).
-
 query attacker(ctrlMsg).
 query secret k_i2r.
 query secret k_r2i.
 
-process
-  ( library(DK)
-  | phase 1; out(c, DK) )
+process library(DK)
