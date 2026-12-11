@@ -72,7 +72,7 @@ taken earlier, the issuer's replica *now* as its base, and the issuer in `e`. -/
 def issueAt {M W E D P : Type} [DecidableEq M] [DecidableEq E] (s : Sys M W E D P) (i : M) (e : E)
     (L R : Set M) (c : Set D) : Sys M W E D P :=
   { s with
-    doc := Function.update s.doc e (some ⟨s.ep i, i, L, R, c, s.rep i, s.clock⟩)
+    doc := Function.update s.doc e (some ⟨s.ep i, i, L, R, c, s.rep i, s.rep, s.clock⟩)
     ep := Function.update s.ep i e
     clock := s.clock + 1 }
 
@@ -254,7 +254,7 @@ theorem split_r2_exclusion
     (hd0 : x.sys.doc e' = some d0) (hbad : Ω.bad ⊆ d0.removed) {m : M}
     (hm : Under x.sys.doc e' (x.sys.ep m)) {w : W} (hw : w ∈ x.sys.rep m) :
     (Ω.wauth w ∈ d0.removed → w ∈ d0.base) ∧ ¬ Post Ω d0 w ∧
-      ∀ p ∈ Ω.pairs w, Ω.pauth p ∈ d0.removed → BaseP Ω d0 p :=
+      ∀ p ∈ Ω.pairs w, Ω.pauth p ∈ d0.removed → BaseP Ω d0 p ∨ Ω.ptime p < d0.time :=
   r2_exclusion (hr.sim hG).1 hd0 hbad hm hw
 
 /-- **R2 with forwarding** for the split system under the fixed rule (same
@@ -308,15 +308,15 @@ def wS : World ℕ ℕ ℕ ℕ ℕ where
 {0, 1}, nobody removed, cut ∅. -/
 def q0 : Pend ℕ ℕ ℕ ℕ := ⟨1, {0, 1}, ∅, ∅, ∅, 0⟩
 
-/-- The document device 0 issues: from epoch 0, cut `c`, base `b`. -/
-def dk (c b : Set ℕ) (t : ℕ) : Doc ℕ ℕ ℕ ℕ := ⟨0, 0, {0, 1}, ∅, c, b, t⟩
+/-- The document device 0 issues: from epoch 0, cut `c`, base `b`, held `h`. -/
+def dk (c b : Set ℕ) (h : ℕ → Set ℕ) (t : ℕ) : Doc ℕ ℕ ℕ ℕ := ⟨0, 0, {0, 1}, ∅, c, b, h, t⟩
 
 def G0 : (ℕ → Option (Pend ℕ ℕ ℕ ℕ)) → Sys ℕ ℕ ℕ ℕ ℕ → Sys ℕ ℕ ℕ ℕ ℕ → Prop :=
   fun _ _ _ => True
 
 /-- The document's guard refuses an epoch-0 write whose dot is not under its cut. -/
-theorem refuses {s : Sys ℕ ℕ ℕ ℕ ℕ} (hdoc : s.doc = Function.update (fun _ => none) 1
-    (some (dk ∅ {7} 1))) (w : ℕ) : ¬ Adm wS s 1 w := by
+theorem refuses {s : Sys ℕ ℕ ℕ ℕ ℕ} {h : ℕ → Set ℕ} (hdoc : s.doc = Function.update (fun _ => none) 1
+    (some (dk ∅ {7} h 1))) (w : ℕ) : ¬ Adm wS s 1 w := by
   rintro (⟨h, _⟩ | h | ⟨_, c, d, _, hd, _, hw⟩)
   · exact h
   · simp [wS, num1] at h
@@ -332,7 +332,7 @@ def x2 : SSys ℕ ℕ ℕ ℕ ℕ := ⟨mk wS (init wS) 0 7, x1.pend⟩
 def x3 : SSys ℕ ℕ ℕ ℕ ℕ := ⟨issueAt x2.sys 0 1 {0, 1} ∅ ∅, Function.update x1.pend 0 none⟩
 def x4 : SSys ℕ ℕ ℕ ℕ ℕ := ⟨followS x3.sys 1 1, x3.pend⟩
 
-theorem x3_doc : x3.sys.doc = Function.update (fun _ => none) 1 (some (dk ∅ {7} 1)) := by
+theorem x3_doc : x3.sys.doc = Function.update (fun _ => none) 1 (some (dk ∅ {7} x2.sys.rep 1)) := by
   funext f; simp [x3, x2, issueAt, mk, init, dk, wS]
 
 /-- **Today's bug, local write.** Device 0 begins an issue (cut ∅), commits
@@ -344,8 +344,8 @@ fails). -/
 theorem commit_between :
     SReach wS (fun _ _ _ => False) G0 x4 ∧ ¬ wS.lax0 ∧ 0 ∉ wS.bad ∧ 1 ∉ wS.bad ∧
     x4.sys.ep 0 = 1 ∧ x4.sys.ep 1 = 1 ∧ 7 ∈ x4.sys.rep 0 ∧ ¬ Adm wS x4.sys (x4.sys.ep 1) 7 ∧
-    x4.sys.doc 1 = some (dk ∅ {7} 1) ∧ 7 ∈ (dk ∅ {7} 1).base ∧ wS.dot 7 ∉ (dk ∅ {7} 1).cut := by
-  have hd3 : x3.sys.doc 1 = some (dk ∅ {7} 1) := by rw [x3_doc]; simp
+    x4.sys.doc 1 = some (dk ∅ {7} x2.sys.rep 1) ∧ 7 ∈ (dk ∅ {7} x2.sys.rep 1).base ∧ wS.dot 7 ∉ (dk ∅ {7} x2.sys.rep 1).cut := by
+  have hd3 : x3.sys.doc 1 = some (dk ∅ {7} x2.sys.rep 1) := by rw [x3_doc]; simp
   refine ⟨?_, fun h => h, by simp [wS], by simp [wS], by simp [x4, followS, x3, issueAt],
     by simp [x4, followS], by simp [x4, followS, x3, issueAt, x2, mk],
     ?_, by simpa [x4, followS] using hd3, by simp [dk], by simp [dk, wS]⟩
@@ -360,7 +360,7 @@ theorem commit_between :
         (by simp [mk, init, q0]) (by simp [wS, q0]) (by simp [wS, q0, mk, init, num1])
         (by simp [q0]) ?_ (by simp [q0]) (by simp [q0]) (by intro d hd; simp [mk, init] at hd)
       intro x hx; left; simp [q0] at hx; simp [mk, init, wS]; omega
-    · exact SStep.step (Step.follow (d := dk ∅ {7} 1) hd3
+    · exact SStep.step (Step.follow (d := dk ∅ {7} x2.sys.rep 1) hd3
         (Or.inr (Or.inl ⟨_, hd3, by simp [dk]⟩))) trivial
   · have : x4.sys.ep 1 = 1 := by simp [x4, followS]
     rw [this]
@@ -374,11 +374,11 @@ def y3 : SSys ℕ ℕ ℕ ℕ ℕ := ⟨recv wS y1.sys 0 {8} ∅, y2.pend⟩
 def y4 : SSys ℕ ℕ ℕ ℕ ℕ := ⟨issueAt y3.sys 0 1 {0, 1} ∅ ∅, Function.update y2.pend 0 none⟩
 def y5 : SSys ℕ ℕ ℕ ℕ ℕ := ⟨followS y4.sys 1 1, y4.pend⟩
 
-theorem y4_doc : y4.sys.doc = Function.update (fun _ => none) 1 (some (dk ∅ {8} 1)) := by
+theorem y4_doc : y4.sys.doc = Function.update (fun _ => none) 1 (some (dk ∅ {8} y3.sys.rep 1)) := by
   funext f; simp [y4, y3, y1, issueAt, recv, mk, init, dk, wS]
 
-theorem refuses8 {s : Sys ℕ ℕ ℕ ℕ ℕ} (hdoc : s.doc = Function.update (fun _ => none) 1
-    (some (dk ∅ {8} 1))) (w : ℕ) : ¬ Adm wS s 1 w := by
+theorem refuses8 {s : Sys ℕ ℕ ℕ ℕ ℕ} {h : ℕ → Set ℕ} (hdoc : s.doc = Function.update (fun _ => none) 1
+    (some (dk ∅ {8} h 1))) (w : ℕ) : ¬ Adm wS s 1 w := by
   rintro (⟨h, _⟩ | h | ⟨_, c, d, _, hd, _, hw⟩)
   · exact h
   · simp [wS, num1] at h
@@ -394,8 +394,8 @@ refuses device 0's write 8: `never_screened`'s conclusion fails. -/
 theorem recv_between :
     SReach wS (fun _ _ _ => False) G0 y5 ∧ ¬ wS.lax0 ∧ 0 ∉ wS.bad ∧ 1 ∉ wS.bad ∧
     y5.sys.ep 0 = 1 ∧ y5.sys.ep 1 = 1 ∧ 8 ∈ y5.sys.rep 0 ∧ ¬ Adm wS y5.sys (y5.sys.ep 1) 8 ∧
-    y5.sys.doc 1 = some (dk ∅ {8} 1) ∧ 8 ∈ (dk ∅ {8} 1).base ∧ wS.dot 8 ∉ (dk ∅ {8} 1).cut := by
-  have hd4 : y4.sys.doc 1 = some (dk ∅ {8} 1) := by rw [y4_doc]; simp
+    y5.sys.doc 1 = some (dk ∅ {8} y3.sys.rep 1) ∧ 8 ∈ (dk ∅ {8} y3.sys.rep 1).base ∧ wS.dot 8 ∉ (dk ∅ {8} y3.sys.rep 1).cut := by
+  have hd4 : y4.sys.doc 1 = some (dk ∅ {8} y3.sys.rep 1) := by rw [y4_doc]; simp
   refine ⟨?_, fun h => h, by simp [wS], by simp [wS], by simp [y5, followS, y4, issueAt],
     by simp [y5, followS], by simp [y5, followS, y4, issueAt, y3, recv, y1, mk, init, wS],
     ?_, by simpa [y5, followS] using hd4, by simp [dk], by simp [dk, wS]⟩
@@ -416,7 +416,7 @@ theorem recv_between :
         (by simp [q0]) ?_ (by simp [q0]) (by simp [q0])
         (by intro d hd; simp [recv, y1, mk, init] at hd)
       intro x hx; left; simp [q0] at hx; simp [recv, y1, mk, init, wS]; omega
-    · exact SStep.step (Step.follow (d := dk ∅ {8} 1) hd4
+    · exact SStep.step (Step.follow (d := dk ∅ {8} y3.sys.rep 1) hd4
         (Or.inr (Or.inl ⟨_, hd4, by simp [dk]⟩))) trivial
   · have : y5.sys.ep 1 = 1 := by simp [y5, followS]
     rw [this]

@@ -37,7 +37,8 @@ anything (any dot, any label, stamps under any name), in any room whose key
 they hold, never follow the protocol's guard, and keep every old key.
 
 Steps: honest `commit` (label = its epoch number, content = pairs it holds,
-its log, or new ones of its own); adversary `bmake`; `sync` in a room
+its log, new ones of its own, or pairs it carries from a replica it left
+behind: `carryP`, case 373); adversary `bmake`; `sync` in a room
 (the honest receiver runs the guard, `Adm`, and refuses the whole sending
 if one write fails it; a write is added only if its dot is new to the
 receiver); `issue` (fresh epoch, the issuer's replica becomes the base; the
@@ -56,7 +57,7 @@ Results:
   that any member's replica in the removal's epoch or a later epoch of that
   branch holds is in the rekey's base, so it was made before the rekey and
   its dot is under the cut; every field pair a removed device authored there
-  is a pair of the base.
+  is a pair of the base or was made before the rekey (a carried pair).
 - `r2_guard` (**R2** with forwarding): the same "made before the cut, dot
   under the cut", and every removed device's pair there predates the cut,
   under three explicit hypotheses — (HB) forwarded replicas come from an
@@ -66,6 +67,13 @@ Results:
 - `Cex.forged_tag`, `Cex.sibling`, `Cex.dot_under_cut`: each hypothesis is
   needed (reachable runs in which a member of the new epoch holds a write
   or pair the removed device made after the cut).
+- `Cex.delivered_lost`, `Cex.delivered_carried` (case 373, case 388): a write a
+  remaining member received and the issuer did not is in no replica of the
+  new branch after following, and a carry commit brings its pair back.
+  The code carries what a vector checkpoint 10 minutes before the rekey's
+  `at` covers; the model's clock is global, so "held 10 minutes before" is
+  "held at the issue" (`Doc.held`), and clock skew below 10 minutes stays an
+  assumption outside the model.
 - `never_screened` (§13.11's claim, for R4): honest members in one epoch never
   refuse each other's data — provided epoch-0 replicas screen tomb tags like
   every other epoch (`¬ lax0`). `Cex.screened_base`: with the code's rule
@@ -78,7 +86,9 @@ set_option linter.unusedVariables false
 
 namespace SyncModel.Epochs
 
-/-- A rekey document (`member::Rekey`) with its ghost `base` and issue time. -/
+/-- A rekey document (`member::Rekey`) with its ghost `base`, the ghost `held`
+(every device's replica at the moment of issue: what a follower may carry,
+case 373) and issue time. -/
 structure Doc (M W E D : Type) where
   frm : E
   issuer : M
@@ -86,6 +96,7 @@ structure Doc (M W E D : Type) where
   removed : Set M
   cut : Set D
   base : Set W
+  held : M → Set W
   time : Nat
 
 /-- The whole system: the documents issued so far and every device. -/
@@ -145,6 +156,16 @@ def heldP (s : Sys M W E D P) (m : M) : Set P := {p | ∃ w ∈ s.rep m, p ∈ �
 /-- Pairs `m` creates in a write made now. -/
 def newP (s : Sys M W E D P) (m : M) : Set P := {p | Ω.pauth p = m ∧ Ω.ptime p = s.clock}
 
+/-- Pairs `m` may carry into its epoch (case 373, `carry::adopt`): pairs of a
+write `w` of a replica `m` left behind in epoch `o` that `m` already held when
+the first rekey `d` of its current path that is not on `o`'s path was issued
+(`d.frm` is on `o`'s path, `d`'s epoch is not). The code reads "held then" off
+a vector checkpoint taken before that rekey's `at` minus 10 minutes; with the
+global clock of the model that is the ghost `d.held m`. -/
+def carryP (s : Sys M W E D P) (m : M) : Set P :=
+  {p | ∃ o w c d, (o, w) ∈ s.old m ∧ p ∈ Ω.pairs w ∧ Under s.doc c (s.ep m) ∧ s.doc c = some d ∧
+    ¬ Under s.doc c o ∧ Under s.doc d.frm o ∧ w ∈ d.held m}
+
 /-- `a` can be in room `f`: it holds `f`'s key, and an honest device is in `f`. -/
 def Room (s : Sys M W E D P) (f : E) (a : M) : Prop := (f = s.ep a ∨ a ∈ Ω.bad) ∧ Mem Ω s f a
 
@@ -170,7 +191,7 @@ end Defs
 def issueS {M W E D P : Type} [DecidableEq M] [DecidableEq E] (s : Sys M W E D P) (i : M) (e : E)
     (L R : Set M) : Sys M W E D P :=
   { s with
-    doc := Function.update s.doc e (some ⟨s.ep i, i, L, R, s.vec i, s.rep i, s.clock⟩)
+    doc := Function.update s.doc e (some ⟨s.ep i, i, L, R, s.vec i, s.rep i, s.rep, s.clock⟩)
     ep := Function.update s.ep i e
     clock := s.clock + 1 }
 
@@ -203,7 +224,7 @@ inductive Step (fwd : Sys M W E D P → M → E → Prop) : Sys M W E D P → Sy
   | commit {s : Sys M W E D P} {m : M} {w : W} :
       m ∉ Ω.bad → Mem Ω s (s.ep m) m → Ω.wauth w = m → Ω.wtime w = s.clock →
       Ω.lab w = Ω.num (s.ep m) → Ω.dot w ∉ s.vec m →
-      Ω.pairs w ⊆ heldP Ω s m ∪ s.log m ∪ newP Ω s m → Step fwd s (mk Ω s m w)
+      Ω.pairs w ⊆ heldP Ω s m ∪ s.log m ∪ newP Ω s m ∪ carryP Ω s m → Step fwd s (mk Ω s m w)
   | bmake {s : Sys M W E D P} {m : M} {w : W} :
       m ∈ Ω.bad → Mem Ω s (s.ep m) m → Ω.wauth w = m → Ω.wtime w = s.clock →
       Ω.pairs w ⊆ heldP Ω s m ∪ newP Ω s m → Step fwd s (mk Ω s m w)
@@ -316,8 +337,21 @@ structure Amb (s : Sys M W E D P) : Prop where
   lab_ok : ∀ m, m ∉ Ω.bad → ∀ w ∈ s.rep m, Ω.lab w ≤ Ω.num (s.ep m) ∨ (Ω.lax0 ∧ Ω.tomb w)
   lab_old : ∀ m, m ∉ Ω.bad → ∀ o w, (o, w) ∈ s.old m → Ω.lab w ≤ Ω.num o ∨ (Ω.lax0 ∧ Ω.tomb w)
   old_time : ∀ m o w, (o, w) ∈ s.old m → Ω.wtime w < s.clock
+  doc_held : ∀ f d, s.doc f = some d → ∀ x, ∀ w ∈ d.held x, Ω.wtime w < d.time
+  frm_time : ∀ f d, s.doc f = some d → ∀ dc, s.doc d.frm = some dc → dc.time < d.time
 
 variable {Ω}
+
+/-- Rekeys along a path were issued in order. -/
+theorem Under.time_le {s : Sys M W E D P} (ha : Amb Ω s) {c f : E} {dc df : Doc M W E D}
+    (h : Under s.doc c f) (hc : s.doc c = some dc) (hf : s.doc f = some df) : dc.time ≤ df.time := by
+  induction h generalizing df with
+  | refl => rw [hc] at hf; cases hf; exact le_refl _
+  | @step f d hd h' ih =>
+    rw [hd] at hf; cases hf
+    cases h2 : s.doc d.frm with
+    | none => rw [Under.of_none h' h2, h2] at hc; cases hc
+    | some d1 => exact le_of_lt (lt_of_le_of_lt (ih h2) (ha.frm_time _ _ hd _ h2))
 
 theorem Mem.mono {s s' : Sys M W E D P} (hdoc : ∀ f d, s.doc f = some d → s'.doc f = some d)
     (hadm : ∀ f, s.adm f ⊆ s'.adm f) {f : E} {m : M} (h : Mem Ω s f m) : Mem Ω s' f m := by
@@ -376,7 +410,7 @@ theorem under_issue {s : Sys M W E D P} (ha : Amb Ω s) {i : M} {e : E} {L R : S
   · rintro (h | ⟨rfl, rfl | h⟩)
     · exact Under.mono hdoc h
     · exact Under.refl
-    · exact Under.step (d := ⟨s.ep i, i, L, R, s.vec i, s.rep i, s.clock⟩) (by simp [issueS]) (Under.mono hdoc h)
+    · exact Under.step (d := ⟨s.ep i, i, L, R, s.vec i, s.rep i, s.rep, s.clock⟩) (by simp [issueS]) (Under.mono hdoc h)
 
 theorem Under.not_from_new {s : Sys M W E D P} {e f : E} (hn : s.doc e = none)
     (hfrm : ∀ f d, s.doc f = some d → d.frm ≠ e) (h : Under s.doc e f) : f = e := by
@@ -402,6 +436,8 @@ theorem amb_init : Amb Ω (init Ω) where
   lab_ok := fun _ _ _ h => absurd h (Set.notMem_empty _)
   lab_old := fun _ _ _ _ h => absurd h (Set.notMem_empty _)
   old_time := fun _ _ _ h => absurd h (Set.notMem_empty _)
+  doc_held := fun _ _ h => by cases h
+  frm_time := fun _ _ h => by cases h
 
 /-- Documents never change once issued, admissions only grow. -/
 theorem Step.doc_mono {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D P}
@@ -445,7 +481,7 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
     refine ⟨ha.g_none, ha.ep_ok, ha.old_ok, ha.frm_ok, ha.num_ok, ?_, ha.adm_new, ?_, ?_, ?_,
       fun f d hd => Nat.lt_succ_of_lt (ha.doc_time f d hd), ha.doc_base,
       fun f d hd => ?_, ha.cut_mono, ?_, ha.lab_old,
-      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk⟩
+      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk, ha.doc_held, ha.frm_time⟩
     · intro x; rcases ha.at_mem x with h | h
       · exact Or.inl (hmem h)
       · exact Or.inr h
@@ -485,7 +521,7 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
     refine ⟨ha.g_none, ha.ep_ok, ha.old_ok, ha.frm_ok, ha.num_ok, ?_, ha.adm_new, ?_, ?_, ?_,
       fun f d hd => Nat.lt_succ_of_lt (ha.doc_time f d hd), ha.doc_base,
       fun f d hd => ?_, ha.cut_mono, ?_, ha.lab_old,
-      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk⟩
+      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk, ha.doc_held, ha.frm_time⟩
     · intro x; rcases ha.at_mem x with h | h
       · exact Or.inl (hmem h)
       · exact Or.inr h
@@ -521,7 +557,7 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
   | @sync a b f S Vs hra hrb hS hguard =>
     refine ⟨ha.g_none, ha.ep_ok, ha.old_ok, ha.frm_ok, ha.num_ok, ha.at_mem, ha.adm_new, ?_, ?_,
       ha.log_ok, ha.doc_time, ha.doc_base, ha.doc_mem, ha.cut_mono, ?_, ha.lab_old,
-      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk⟩
+      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk, ha.doc_held, ha.frm_time⟩
     · intro x w' hw'
       by_cases hx : x = a
       · subst hx; simp only [recv, Function.update_self, Set.mem_union, Set.mem_ofPred_eq] at hw'
@@ -547,7 +583,7 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
   | @forward x y o S Vs hx hy hS hf hguard =>
     refine ⟨ha.g_none, ha.ep_ok, ha.old_ok, ha.frm_ok, ha.num_ok, ha.at_mem, ha.adm_new, ?_, ?_,
       ha.log_ok, ha.doc_time, ha.doc_base, ha.doc_mem, ha.cut_mono, ?_, ha.lab_old,
-      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk⟩
+      fun x o w' h => lt_of_lt_of_le (ha.old_time x o w' h) hclk, ha.doc_held, ha.frm_time⟩
     · intro z w' hw'
       by_cases hz : z = y
       · subst hz; simp only [recv, Function.update_self, Set.mem_union, Set.mem_ofPred_eq] at hw'
@@ -583,7 +619,7 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
       intro f hf
       obtain ⟨d, hd⟩ := Option.ne_none_iff_exists'.1 hf
       rw [hdoc f d hd]; simp
-    have hnew : (issueS s i e L R).doc e = some ⟨s.ep i, i, L, R, s.vec i, s.rep i, s.clock⟩ := by
+    have hnew : (issueS s i e L R).doc e = some ⟨s.ep i, i, L, R, s.vec i, s.rep i, s.rep, s.clock⟩ := by
       simp [issueS]
     have hold : ∀ f d, (issueS s i e L R).doc f = some d → f ≠ e → s.doc f = some d := by
       intro f d hd hfe; simpa [issueS, Function.update_of_ne hfe] using hd
@@ -697,7 +733,21 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
           · exact Or.inr h
         · simp only [issueS, Function.update_of_ne hx]; exact ha.lab_ok x hxb w' hw'
       lab_old := ha.lab_old
-      old_time := fun x o w' h => Nat.lt_succ_of_lt (ha.old_time x o w' h) }
+      old_time := fun x o w' h => Nat.lt_succ_of_lt (ha.old_time x o w' h)
+      doc_held := by
+        intro f d hd
+        by_cases hfe : f = e
+        · subst hfe; rw [hnew] at hd; cases hd
+          exact fun x w' hw' => ha.rep_time x w' hw'
+        · exact ha.doc_held f d (hold f d hd hfe)
+      frm_time := by
+        intro f d hd dc hdc
+        by_cases hfe : f = e
+        · subst hfe; rw [hnew] at hd; cases hd
+          have hdc' : s.doc (s.ep i) = some dc := hold _ _ hdc hep
+          exact ha.doc_time _ _ hdc'
+        · have hd' := hold f d hd hfe
+          exact ha.frm_time f d hd' dc (hold _ _ hdc (hfrm _ _ hd')) }
   | @follow m f d hd hmf =>
     exact {
       g_none := ha.g_none
@@ -757,7 +807,9 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
           rcases h with h | ⟨_, h2⟩
           · exact ha.old_time x o w' h
           · exact ha.rep_time x w' h2
-        · simp only [followS, Function.update_of_ne hx] at h; exact ha.old_time x o w' h }
+        · simp only [followS, Function.update_of_ne hx] at h; exact ha.old_time x o w' h
+      doc_held := ha.doc_held
+      frm_time := ha.frm_time }
   | @admit i p d hb hi hd hp hpr =>
     exact {
       g_none := ha.g_none
@@ -781,7 +833,9 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
       cut_mono := ha.cut_mono
       lab_ok := ha.lab_ok
       lab_old := ha.lab_old
-      old_time := ha.old_time }
+      old_time := ha.old_time
+      doc_held := ha.doc_held
+      frm_time := ha.frm_time }
   | @pair i p hb hpb hi hnot =>
     have hpi : p ≠ i := fun h => hnot (s.ep i) (h ▸ hi)
     exact {
@@ -832,7 +886,9 @@ theorem Step.amb {fwd : Sys M W E D P → M → E → Prop} {s s' : Sys M W E D 
         · subst hx; simp [pairS] at hw'
         · simp only [pairS, Function.update_of_ne hx] at hw' ⊢; exact ha.lab_ok x hxb w' hw'
       lab_old := ha.lab_old
-      old_time := ha.old_time }
+      old_time := ha.old_time
+      doc_held := ha.doc_held
+      frm_time := ha.frm_time }
 
 theorem Reach.amb {fwd : Sys M W E D P → M → E → Prop} {s : Sys M W E D P}
     (h : Reach Ω fwd s) : Amb Ω s := by
@@ -881,7 +937,7 @@ structure Hyp (Ω : World M W E D P) (fwd : Sys M W E D P → M → E → Prop) 
   bad : Ω.bad ⊆ d0.removed
   base : ∀ w ∈ d0.base, ∀ p ∈ Ω.pairs w, Pre p
   fwd : ∀ s y o, fwd s y o → F ∧ Under s.doc o (s.ep y)
-  pre : F → ∀ p, Ω.ptime p < d0.time → Pre p
+  pre : ∀ p, Ω.ptime p < d0.time → Pre p
   lab : F → Ω.lax0 → ∀ w, Ω.wauth w ∈ d0.removed → Ω.lab w ≤ Ω.num d0.frm
   coll : F → ∀ w, d0.time ≤ Ω.wtime w → Ω.dot w ∉ d0.cut
 
@@ -919,10 +975,24 @@ theorem Step.inv2 (H : Hyp Ω fwd d0 F Pre) {s s' : Sys M W E D P} (ha : Amb Ω 
       · right; left
         refine ⟨fun h => out_at ha hi hd0 (hwa ▸ h) hx, ?_⟩
         intro p hp hpx
-        rcases hpairs hp with (⟨w'', hw'', hp''⟩ | hp) | ⟨hp, _⟩
+        rcases hpairs hp with ((⟨w'', hw'', hp''⟩ | hp) | ⟨hp, _⟩) |
+          ⟨o, w'', c, dc, hold, hp'', hc, hdc, hco, hfo, hheld⟩
         · exact hgood x hx w'' hw'' p hp'' hpx
         · exact absurd ((ha.log_ok x p hp).1 ▸ hpx) (fun h => out_at ha hi hd0 h hx)
         · exact absurd (hp ▸ hpx) (fun h => out_at ha hi hd0 h hx)
+        · -- A carried pair: from a replica of the branch, or held before `d0` was issued.
+          by_cases heo : Under s.doc e' o
+          · exact (hi.good_old x o w'' hold heo).pok H p hp'' hpx
+          · have hce : Under s.doc c e' := by
+              rcases Under.total hc hx with h | h
+              · exact h
+              · by_cases hec : e' = c
+                · rw [hec]; exact Under.refl
+                · exact absurd (Under.trans (Under.back h hec hdc) hfo) heo
+            have h1 := Under.time_le ha hce hdc hd0
+            have h2 := ha.doc_held c dc hdc x w'' hheld
+            have h3 := Ω.pairs_time w'' p hp''
+            exact H.pre p (by omega)
       · exact hi.good x hx w' hw'
     · simp only [mk, Function.update_of_ne hxm] at hw'; exact hi.good x hx w' hw'
   | @bmake m w hb hm hwa hwt hpairs =>
@@ -1090,7 +1160,7 @@ theorem Step.inv2 (H : Hyp Ω fwd d0 F Pre) {s s' : Sys M W E D P} (ha : Amb Ω 
           have htime : Ω.wtime w' < d0.time := by
             by_contra hle; exact H.coll hF w' (not_lt.1 hle) hcut
           right; right
-          refine ⟨hF, hcut, htime, fun p hp _ => H.pre hF p ?_⟩
+          refine ⟨hF, hcut, htime, fun p hp _ => H.pre p ?_⟩
           exact lt_of_le_of_lt (Ω.pairs_time w' p hp) htime
     · simp only [recv, Function.update_of_ne hzy] at hw'; exact hi.good z hz w' hw'
 
@@ -1162,16 +1232,19 @@ devices containing every hostile one (H8). In any reachable state, a replica
 of any member in `e'` or a later epoch of that branch holds a removed
 device's write only if it is a write of the base (the issuer's replica when it
 issued): so none made after the cut (`Post`); and every field pair a removed
-device authored there is a pair of the base. This holds whatever the removed
+device authored there is a pair of the base or older than the rekey (a
+follower carries pairs it held when the rekey was issued, case 373: before that,
+"a pair of the base" only, which lost what a remaining device had received and
+the issuer had not, `Cex.delivered_lost`). This holds whatever the removed
 device does: keep writing, forge dots and stamps under members' names, write
 anything in old rooms, and meet members there before they follow. -/
 theorem r2_exclusion {s : Sys M W E D P} (hr : Reach Ω (fun _ _ _ => False) s)
     (hd0 : s.doc e' = some d0) (hbad : Ω.bad ⊆ d0.removed) {m : M}
     (hm : Under s.doc e' (s.ep m)) {w : W} (hw : w ∈ s.rep m) :
     (Ω.wauth w ∈ d0.removed → w ∈ d0.base) ∧ ¬ Post Ω d0 w ∧
-      ∀ p ∈ Ω.pairs w, Ω.pauth p ∈ d0.removed → BaseP Ω d0 p := by
-  have H : Hyp Ω (fun _ _ _ => False) d0 False (BaseP Ω d0) :=
-    ⟨hbad, fun w hw p hp => ⟨w, hw, hp⟩, fun _ _ _ h => h.elim, fun h => h.elim,
+      ∀ p ∈ Ω.pairs w, Ω.pauth p ∈ d0.removed → BaseP Ω d0 p ∨ Ω.ptime p < d0.time := by
+  have H : Hyp Ω (fun _ _ _ => False) d0 False (fun p => BaseP Ω d0 p ∨ Ω.ptime p < d0.time) :=
+    ⟨hbad, fun w hw p hp => Or.inl ⟨w, hw, hp⟩, fun _ _ _ h => h.elim, fun p hp => Or.inr hp,
       fun h => h.elim, fun h => h.elim⟩
   have hg := (hr.inv2 H hd0).good m hm w hw
   have hb := (hr.amb.doc_base e' d0 hd0)
@@ -1207,7 +1280,7 @@ theorem r2_guard {s : Sys M W E D P} (hr : Reach Ω (fun s y o => Under s.doc o 
   have H : Hyp Ω (fun s y o => Under s.doc o (s.ep y)) d0 True
       (fun p => BaseP Ω d0 p ∨ Ω.ptime p < d0.time) :=
     ⟨hbad, fun w hw p hp => Or.inl ⟨w, hw, hp⟩, fun _ _ _ h => ⟨trivial, h⟩,
-      fun _ p hp => Or.inr hp, fun _ => hL, fun _ => hC⟩
+      fun p hp => Or.inr hp, fun _ => hL, fun _ => hC⟩
   have hg := (hr.inv2 H hd0).good m hm w hw
   have hb := (hr.amb.doc_base e' d0 hd0)
   refine ⟨?_, hg.pok H⟩
@@ -1275,7 +1348,7 @@ theorem Step.hadm (h0 : ¬ Ω.lax0) {s s' : Sys M W E D P} (ha : Amb Ω s) (hst 
     by_cases hxi : x = i
     · subst hxi
       simp only [issueS, Function.update_self]
-      have hnew : (issueS s x e L R).doc e = some ⟨s.ep x, x, L, R, s.vec x, s.rep x, s.clock⟩ := by
+      have hnew : (issueS s x e L R).doc e = some ⟨s.ep x, x, L, R, s.vec x, s.rep x, s.rep, s.clock⟩ := by
         simp [issueS]
       rcases hi x hx w' hw' with ⟨h, _⟩ | h | ⟨hl, c, dc, hc, hdc, hcn, hcd⟩
       · exact absurd h h0
@@ -1328,7 +1401,8 @@ def num1 (e : ℕ) : ℕ := if e = 0 then 0 else 1
 
 /-- The rekey from genesis by device 0 at time `t` with cut `c` and base `b`,
 removing device 2. -/
-def rk (L : Set ℕ) (c : Set ℕ) (b : Set ℕ) (t : ℕ) : Doc ℕ ℕ ℕ ℕ := ⟨0, 0, L, {2}, c, b, t⟩
+def rk (L : Set ℕ) (c : Set ℕ) (b : Set ℕ) (h : ℕ → Set ℕ) (t : ℕ) : Doc ℕ ℕ ℕ ℕ :=
+  ⟨0, 0, L, {2}, c, b, h, t⟩
 
 /-! ### (HL) A forged tag: the removed device deletes in epoch 0 under a replica id
 tagged with the new epoch. Epoch-0 replicas take every tomb (`lax0`); a member
@@ -1360,11 +1434,11 @@ def a4 : Sys ℕ ℕ ℕ ℕ ℕ := followS a3 1 1
 def a5 : Sys ℕ ℕ ℕ ℕ ℕ := recv wA a4 1 {1} ∅
 
 theorem forged_tag :
-    Reach wA (fun s y o => Under s.doc o (s.ep y)) a5 ∧ a5.doc 1 = some (rk {0, 1} ∅ ∅ 0) ∧
-    wA.bad ⊆ (rk {0, 1} ∅ ∅ 0).removed ∧
-    (∀ w, (rk {0, 1} ∅ ∅ 0).time ≤ wA.wtime w → wA.dot w ∉ (rk {0, 1} ∅ ∅ 0).cut) ∧
-    a5.ep 1 = 1 ∧ 1 ∈ a5.rep 1 ∧ Post wA (rk {0, 1} ∅ ∅ 0) 1 := by
-  have hd : a1.doc 1 = some (rk {0, 1} ∅ ∅ 0) := by simp [a1, issueS, init, rk, wA]
+    Reach wA (fun s y o => Under s.doc o (s.ep y)) a5 ∧ a5.doc 1 = some (rk {0, 1} ∅ ∅ (fun _ => ∅) 0) ∧
+    wA.bad ⊆ (rk {0, 1} ∅ ∅ (fun _ => ∅) 0).removed ∧
+    (∀ w, (rk {0, 1} ∅ ∅ (fun _ => ∅) 0).time ≤ wA.wtime w → wA.dot w ∉ (rk {0, 1} ∅ ∅ (fun _ => ∅) 0).cut) ∧
+    a5.ep 1 = 1 ∧ 1 ∈ a5.rep 1 ∧ Post wA (rk {0, 1} ∅ ∅ (fun _ => ∅) 0) 1 := by
+  have hd : a1.doc 1 = some (rk {0, 1} ∅ ∅ (fun _ => ∅) 0) := by simp [a1, issueS, init, rk, wA]
   refine ⟨?_, by simpa [a5, a4, a3, a2, recv, followS, mk] using hd, by simp [wA, rk],
     fun _ _ h => absurd h (Set.notMem_empty _), by simp [a5, recv, a4, followS],
     by simp [a5, recv, a4, followS], by simp [Post, wA, rk]⟩
@@ -1377,7 +1451,7 @@ theorem forged_tag :
   · refine Step.sync (f := 0) (a := 1) (b := 2) ⟨Or.inl (by simp [a2, mk, a1, issueS, init, wA]), Or.inl ⟨rfl, by simp [wA]⟩⟩
       ⟨Or.inl (by simp [a2, mk, a1, issueS, init, wA]), Or.inl ⟨rfl, by simp [wA]⟩⟩
       (by simp [a2, mk]) (fun _ w hw => Or.inl ⟨trivial, trivial, rfl⟩)
-  · refine Step.follow (d := rk {0, 1} ∅ ∅ 0) (by simpa [a3, a2, recv, mk] using hd)
+  · refine Step.follow (d := rk {0, 1} ∅ ∅ (fun _ => ∅) 0) (by simpa [a3, a2, recv, mk] using hd)
       (Or.inr (Or.inl ⟨_, by simpa [a3, a2, recv, mk] using hd, by simp [rk]⟩))
   · refine Step.forward (x := 1) (o := 0) (by simp [wA]) (by simp [wA]) ?_ ?_ ?_
     · intro w hw; simp at hw; subst hw
@@ -1385,7 +1459,7 @@ theorem forged_tag :
     · show Under a4.doc 0 (a4.ep 1)
       have : a4.ep 1 = 1 := by simp [a4, followS]
       rw [this]
-      exact Under.step (d := rk {0, 1} ∅ ∅ 0) (by simpa [a4, followS, a3, a2, recv, mk] using hd)
+      exact Under.step (d := rk {0, 1} ∅ ∅ (fun _ => ∅) 0) (by simpa [a4, followS, a3, a2, recv, mk] using hd)
         Under.refl
     · intro w hw; simp at hw; subst hw
       right; left; simp [wA, num1, a4, followS]
@@ -1424,13 +1498,13 @@ def b6 : Sys ℕ ℕ ℕ ℕ ℕ := followS b5 3 1
 def b7 : Sys ℕ ℕ ℕ ℕ ℕ := recv wB b6 3 {3} ∅
 
 theorem sibling :
-    Reach wB (fun _ _ _ => True) b7 ∧ b7.doc 1 = some (rk {0, 3} ∅ ∅ 0) ∧
-    wB.bad ⊆ (rk {0, 3} ∅ ∅ 0).removed ∧ ¬ wB.lax0 ∧
-    (∀ w, (rk {0, 3} ∅ ∅ 0).time ≤ wB.wtime w → wB.dot w ∉ (rk {0, 3} ∅ ∅ 0).cut) ∧
-    b7.ep 3 = 1 ∧ 3 ∈ b7.rep 3 ∧ 1 ∈ wB.pairs 3 ∧ wB.pauth 1 ∈ (rk {0, 3} ∅ ∅ 0).removed ∧
-    ¬ BaseP wB (rk {0, 3} ∅ ∅ 0) 1 ∧ (rk {0, 3} ∅ ∅ 0).time ≤ wB.ptime 1 := by
-  have hd : b1.doc 1 = some (rk {0, 3} ∅ ∅ 0) := by simp [b1, issueS, init, rk, wB]
-  have hd5 : b5.doc 1 = some (rk {0, 3} ∅ ∅ 0) := by
+    Reach wB (fun _ _ _ => True) b7 ∧ b7.doc 1 = some (rk {0, 3} ∅ ∅ (fun _ => ∅) 0) ∧
+    wB.bad ⊆ (rk {0, 3} ∅ ∅ (fun _ => ∅) 0).removed ∧ ¬ wB.lax0 ∧
+    (∀ w, (rk {0, 3} ∅ ∅ (fun _ => ∅) 0).time ≤ wB.wtime w → wB.dot w ∉ (rk {0, 3} ∅ ∅ (fun _ => ∅) 0).cut) ∧
+    b7.ep 3 = 1 ∧ 3 ∈ b7.rep 3 ∧ 1 ∈ wB.pairs 3 ∧ wB.pauth 1 ∈ (rk {0, 3} ∅ ∅ (fun _ => ∅) 0).removed ∧
+    ¬ BaseP wB (rk {0, 3} ∅ ∅ (fun _ => ∅) 0) 1 ∧ (rk {0, 3} ∅ ∅ (fun _ => ∅) 0).time ≤ wB.ptime 1 := by
+  have hd : b1.doc 1 = some (rk {0, 3} ∅ ∅ (fun _ => ∅) 0) := by simp [b1, issueS, init, rk, wB]
+  have hd5 : b5.doc 1 = some (rk {0, 3} ∅ ∅ (fun _ => ∅) 0) := by
     simpa [b5, mk, b4, issueS, b3, b2, recv] using hd
   refine ⟨?_, by simpa [b7, b6, recv, followS] using hd5, by simp [wB],
     fun h => h, fun _ _ h => absurd h (Set.notMem_empty _), by simp [b7, recv, b6, followS],
@@ -1444,7 +1518,7 @@ theorem sibling :
       (Set.disjoint_left.2 (by simp)) (by intro d hd; simp [init, wB] at hd)
   · exact Step.commit (by simp [wB]) (Or.inl ⟨by simp [b1, issueS, init, wB], by simp [wB]⟩)
       (by simp [wB]) (by simp [wB, b1, issueS, init]) (by simp [wB, b1, issueS, init, num1])
-      (by simp [b1, issueS, init]) (by intro p hp; right; simp [wB, newP, b1, issueS, init] at hp ⊢)
+      (by simp [b1, issueS, init]) (by intro p hp; left; right; simp [wB, newP, b1, issueS, init] at hp ⊢)
   · refine Step.sync (f := 0) (a := 3) (b := 2) ⟨Or.inl (by simp [b2, mk, b1, issueS, init, wB]), Or.inl ⟨rfl, by simp [wB]⟩⟩
       ⟨Or.inl (by simp [b2, mk, b1, issueS, init, wB]), Or.inl ⟨rfl, by simp [wB]⟩⟩
       (by simp [b2, mk]) (fun _ w hw => ?_)
@@ -1455,13 +1529,13 @@ theorem sibling :
       (by intro x hx; simp at hx) (Set.disjoint_left.2 (by simp))
       (by intro d hd; simp [b3, recv, b2, mk, b1, issueS, init, wB] at hd)
   · exact Step.commit (m := 3) (w := 3) (by simp [wB])
-      (Or.inr (Or.inl ⟨⟨b3.ep 3, 3, {3}, ∅, b3.vec 3, b3.rep 3, b3.clock⟩, by simp [b4, issueS], by simp⟩))
+      (Or.inr (Or.inl ⟨⟨b3.ep 3, 3, {3}, ∅, b3.vec 3, b3.rep 3, b3.rep, b3.clock⟩, by simp [b4, issueS], by simp⟩))
       (by simp [wB]) (by simp [wB, b4, issueS, b3, recv, b2, mk, b1, init])
       (by simp [wB, b4, issueS, num1])
       (by simp [wB, b4, issueS, b3, recv, b2, mk, b1, init])
-      (by intro p hp; left; left; refine ⟨2, ?_, by simpa [wB] using hp⟩
+      (by intro p hp; left; left; left; refine ⟨2, ?_, by simpa [wB] using hp⟩
           simp [b4, issueS, b3, recv, b2, mk, b1, init, wB])
-  · exact Step.follow (d := rk {0, 3} ∅ ∅ 0) (by simpa [b5, mk, b4, issueS, b3, b2, recv] using hd)
+  · exact Step.follow (d := rk {0, 3} ∅ ∅ (fun _ => ∅) 0) (by simpa [b5, mk, b4, issueS, b3, b2, recv] using hd)
       (Or.inr (Or.inl ⟨_, hd5, by simp [rk]⟩))
   · refine Step.forward (x := 3) (o := 2) (by simp [wB]) (by simp [wB]) ?_ trivial ?_
     · intro w hw; simp at hw; subst hw
@@ -1501,11 +1575,11 @@ def c6 : Sys ℕ ℕ ℕ ℕ ℕ := recv wC c5 1 {5} ∅
 
 theorem dot_under_cut :
     Reach wC (fun s y o => Under s.doc o (s.ep y)) c6 ∧
-    c6.doc 1 = some (rk {0, 1} {20} {4} 1) ∧ wC.bad ⊆ (rk {0, 1} {20} {4} 1).removed ∧
-    ¬ wC.lax0 ∧ c6.ep 1 = 1 ∧ 5 ∈ c6.rep 1 ∧ Post wC (rk {0, 1} {20} {4} 1) 5 := by
-  have hd : c2.doc 1 = some (rk {0, 1} {20} {4} 1) := by
+    c6.doc 1 = some (rk {0, 1} {20} {4} c1.rep 1) ∧ wC.bad ⊆ (rk {0, 1} {20} {4} c1.rep 1).removed ∧
+    ¬ wC.lax0 ∧ c6.ep 1 = 1 ∧ 5 ∈ c6.rep 1 ∧ Post wC (rk {0, 1} {20} {4} c1.rep 1) 5 := by
+  have hd : c2.doc 1 = some (rk {0, 1} {20} {4} c1.rep 1) := by
     simp [c2, issueS, c1, mk, init, rk, wC]
-  have hd4 : c4.doc 1 = some (rk {0, 1} {20} {4} 1) := by simpa [c4, recv, c3, mk] using hd
+  have hd4 : c4.doc 1 = some (rk {0, 1} {20} {4} c1.rep 1) := by simpa [c4, recv, c3, mk] using hd
   refine ⟨?_, by simpa [c6, c5, recv, followS] using hd4, by simp [wC, rk], fun h => h,
     by simp [c6, recv, c5, followS], by simp [c6, recv, c5, followS], by simp [Post, wC, rk]⟩
   refine Reach.step (s := c5) (Reach.step (s := c4) (Reach.step (s := c3) (Reach.step (s := c2) (Reach.step (s := c1) (Reach.step
@@ -1524,7 +1598,7 @@ theorem dot_under_cut :
       ⟨Or.inl (by simp [c3, mk, c2, issueS, c1, init, wC]), Or.inl ⟨rfl, by simp [wC]⟩⟩
       (by simp [c3, mk]) (fun _ w hw => ?_)
     simp at hw; subst hw; right; left; simp [wC, num1]
-  · exact Step.follow (d := rk {0, 1} {20} {4} 1) hd4
+  · exact Step.follow (d := rk {0, 1} {20} {4} c1.rep 1) hd4
       (Or.inr (Or.inl ⟨_, hd4, by simp [rk]⟩))
   · refine Step.forward (x := 1) (o := 0) (by simp [wC]) (by simp [wC]) ?_ ?_ ?_
     · intro w hw; simp at hw; subst hw
@@ -1532,10 +1606,10 @@ theorem dot_under_cut :
     · show Under c5.doc 0 (c5.ep 1)
       have : c5.ep 1 = 1 := by simp [c5, followS]
       rw [this]
-      exact Under.step (d := rk {0, 1} {20} {4} 1) (by simpa [c5, followS] using hd4) Under.refl
+      exact Under.step (d := rk {0, 1} {20} {4} c1.rep 1) (by simpa [c5, followS] using hd4) Under.refl
     · intro w hw; simp at hw; subst hw
       right; right
-      refine ⟨by simp [wC, num1, c5, followS], 1, rk {0, 1} {20} {4} 1, ?_, ?_, ?_, ?_⟩
+      refine ⟨by simp [wC, num1, c5, followS], 1, rk {0, 1} {20} {4} c1.rep 1, ?_, ?_, ?_, ?_⟩
       · simp [c5, followS]; exact Under.refl
       · simpa [c5, followS] using hd4
       · simp [rk, wC, num1]
@@ -1586,22 +1660,23 @@ theorem screened_base :
         (by intro x hx; left; simp [d2, recv, d1, mk, init, wD] at hx ⊢; omega)
         (by intro x hx; left; simp [d2, recv, d1, mk, init, wD] at hx ⊢; omega)
         (Set.disjoint_left.2 (by simp)) (by intro d hd; simp [d2, recv, d1, mk, init, wD] at hd)
-    · exact Step.follow (d := rk {0, 1} {30} {6} 1) (by simp [d3, issueS, d2, recv, d1, mk, init, rk, wD])
-        (Or.inr (Or.inl ⟨rk {0, 1} {30} {6} 1, by simp [d3, issueS, d2, recv, d1, mk, init, rk, wD], by simp [rk]⟩))
+    · exact Step.follow (d := rk {0, 1} {30} {6} d2.rep 1) (by simp [d3, issueS, d2, recv, d1, mk, init, rk, wD])
+        (Or.inr (Or.inl ⟨rk {0, 1} {30} {6} d2.rep 1, by simp [d3, issueS, d2, recv, d1, mk, init, rk, wD], by simp [rk]⟩))
   · rintro (⟨_, _, h⟩ | h | ⟨h, _⟩) <;> simp [wD, num1, d4, followS] at h
 
-/-! ### case 373: a write delivered to a remaining member, but not to the issuer,
-is lost for good. Device 2 (honest until removed) writes 7, with the field pair
-1 (a photo it added). Device 1 takes it in. Device 0, which never saw it,
-removes device 2: its cut and base lack 7. Device 1 follows. By `r2_exclusion`
-no replica of the new branch can ever hold pair 1 again, in any continuation:
-the no-forward R2 says every pair of a removed device there is a pair of the
-base. So "lost only if no remaining device received it" (the white paper's
-promise 1 before case 373) is false; the loss condition is "the issuer's cut does
-not cover it" (`EpochStore.gone_after_follow`). The pair was made before the
-rekey (`ptime 1 < time`), so `r2_guard`'s weaker conclusion (base pair, or made
-before the rekey) does admit it: a carry of pre-rekey writes (case 373) fits that
-form, not the no-forward one. -/
+/-! ### case 373: a write delivered to a remaining member, but not to the issuer.
+Device 2 (honest until removed) writes 7, with the field pair 1 (a photo it
+added). Device 1 takes it in. Device 0, which never saw it, removes device 2:
+its cut and base lack 7. Device 1 follows (`delivered_lost`): no replica of the
+new branch holds pair 1, and pair 1 is no pair of the base. Before case 373 that
+was for good: R2 then said every pair of a removed device in the branch is a
+pair of the base. So "lost only if no remaining device received it" (the white
+paper's promise 1 before case 373) was false; the loss condition was "the
+issuer's cut does not cover it" (`EpochStore.gone_after_follow`).
+`delivered_carried`: device 1 carries it (`carryP`: write 7 is in the replica
+it left behind in epoch 0, and it held 7 when rekey 1, the first of its new
+path not on epoch 0's path, was issued), and pair 1 is in the new branch.
+`r2_exclusion` allows exactly that: pair 1 was made before the rekey. -/
 
 def wE : World ℕ ℕ ℕ ℕ ℕ where
   g := 0
@@ -1610,36 +1685,40 @@ def wE : World ℕ ℕ ℕ ℕ ℕ where
   m0 := {0, 1, 2}
   bad := ∅
   dot := fun w => w + 40
-  lab := fun _ => 0
+  lab := fun w => if w = 8 then 1 else 0
   tomb := fun _ => False
   wauth := fun w => if w = 7 then 2 else 1
-  wtime := fun _ => 0
-  pairs := fun w => if w = 7 then {1} else ∅
+  wtime := fun w => if w = 8 then 2 else 0
+  pairs := fun w => if w = 7 ∨ w = 8 then {1} else ∅
   pauth := fun _ => 2
   ptime := fun _ => 0
   tomb_pairs := fun _ h => h.elim
-  pairs_time := by intro w p _; simp
+  pairs_time := fun _ _ _ => Nat.zero_le _
   lax0 := False
 
 def e1 : Sys ℕ ℕ ℕ ℕ ℕ := mk wE (init wE) 2 7
 def e2 : Sys ℕ ℕ ℕ ℕ ℕ := recv wE e1 1 {7} ∅
 def e3 : Sys ℕ ℕ ℕ ℕ ℕ := issueS e2 0 1 {0, 1} {2}
 def e4 : Sys ℕ ℕ ℕ ℕ ℕ := followS e3 1 1
+/-- Device 1's carry commit: write 8, with pair 1. -/
+def e5 : Sys ℕ ℕ ℕ ℕ ℕ := mk wE e4 1 8
+
+/-- Device 0's rekey: removes device 2, cut and base empty. -/
+def dE : Doc ℕ ℕ ℕ ℕ := rk {0, 1} ∅ ∅ e2.rep 1
 
 theorem delivered_lost :
-    Reach wE (fun _ _ _ => False) e4 ∧ e4.doc 1 = some (rk {0, 1} ∅ ∅ 1) ∧
-    7 ∈ e2.rep 1 ∧ 1 ∉ (rk {0, 1} ∅ ∅ 1).removed ∧ e4.ep 1 = 1 ∧
-    wE.ptime 1 < (rk {0, 1} ∅ ∅ 1).time ∧
-    ∀ s, Reach wE (fun _ _ _ => False) s → s.doc 1 = some (rk {0, 1} ∅ ∅ 1) →
-      ∀ m, Under s.doc 1 (s.ep m) → ∀ w ∈ s.rep m, 1 ∉ wE.pairs w := by
-  have hd : e3.doc 1 = some (rk {0, 1} ∅ ∅ 1) := by
-    simp [e3, issueS, e2, recv, e1, mk, init, rk, wE]
+    Reach wE (fun _ _ _ => False) e4 ∧ e4.doc 1 = some dE ∧
+    7 ∈ e2.rep 1 ∧ 1 ∉ dE.removed ∧ e4.ep 1 = 1 ∧
+    wE.pauth 1 ∈ dE.removed ∧ ¬ BaseP wE dE 1 ∧ wE.ptime 1 < dE.time ∧
+    ∀ m, Under e4.doc 1 (e4.ep m) → ∀ w ∈ e4.rep m, 1 ∉ wE.pairs w := by
+  have hd : e3.doc 1 = some dE := by
+    simp [e3, issueS, e2, recv, e1, mk, init, dE, rk, wE]
   refine ⟨?_, by simpa [e4, followS] using hd, by simp [e2, recv, e1, mk, init, wE],
-    by simp [rk], by simp [e4, followS], by simp [wE, rk], ?_⟩
+    by simp [dE, rk], by simp [e4, followS], by simp [wE, dE, rk], ?_, by simp [wE, dE, rk], ?_⟩
   · refine Reach.step (s := e3) (Reach.step (s := e2) (Reach.step (s := e1) (Reach.step Reach.init ?_) ?_) ?_) ?_
     · exact Step.commit (m := 2) (w := 7) (by simp [wE]) (Or.inl ⟨rfl, by simp [wE]⟩) (by simp [wE])
         (by simp [wE, init]) (by simp [wE, init, num1]) (by simp [init])
-        (by intro p hp; right; simp [wE, newP, init] at hp ⊢)
+        (by intro p hp; left; right; simp [wE, newP, init] at hp ⊢)
     · refine Step.sync (f := 0) (a := 1) (b := 2) ⟨Or.inl (by simp [e1, mk, init, wE]), Or.inl ⟨rfl, by simp [wE]⟩⟩
         ⟨Or.inl (by simp [e1, mk, init, wE]), Or.inl ⟨rfl, by simp [wE]⟩⟩
         (by simp [e1, mk]) (fun _ w hw => ?_)
@@ -1649,11 +1728,46 @@ theorem delivered_lost :
         (by intro x hx; left; simp [e2, recv, e1, mk, init, wE] at hx ⊢; omega)
         (by intro x hx; left; simp [e2, recv, e1, mk, init, wE] at hx ⊢; omega)
         (Set.disjoint_left.2 (by simp)) (by intro d hd; simp [e2, recv, e1, mk, init, wE] at hd)
-    · exact Step.follow (d := rk {0, 1} ∅ ∅ 1) hd (Or.inr (Or.inl ⟨_, hd, by simp [rk]⟩))
-  · intro s hs hds m hm w hw hp
-    have := (r2_exclusion hs hds (by simp [wE]) hm hw).2.2 1 hp (by simp [wE, rk])
-    obtain ⟨b, hb, _⟩ := this
-    simp [rk] at hb
+    · exact Step.follow (d := dE) hd (Or.inr (Or.inl ⟨_, hd, by simp [dE, rk]⟩))
+  · rintro ⟨b, hb, _⟩; simp [dE, rk] at hb
+  · intro m hm w hw hp
+    by_cases h2 : m = 2
+    · subst h2
+      have he : e4.ep 2 = 0 := by simp [e4, followS, e3, issueS, e2, recv, e1, mk, init, wE]
+      rw [he] at hm
+      have := Under.of_none hm (by simp [e4, followS, e3, issueS, e2, recv, e1, mk, init])
+      omega
+    · have : e4.rep m = ∅ := by
+        by_cases h1 : m = 1
+        · subst h1; simp [e4, followS]
+        · simp [e4, followS, e3, issueS, e2, recv, e1, mk, init, h1, h2]
+      rw [this] at hw; exact absurd hw (Set.notMem_empty _)
+
+/-- **The carry (case 373) brings it back.** After `delivered_lost`, device 1
+commits write 8 with pair 1, carried (`carryP`); the run stays reachable with
+no forwarding, and a member of the new branch holds the removed device's pair
+1, which is no pair of the base but was made before the rekey. -/
+theorem delivered_carried :
+    Reach wE (fun _ _ _ => False) e5 ∧ e5.doc 1 = some dE ∧ e5.ep 1 = 1 ∧ 8 ∈ e5.rep 1 ∧
+    1 ∈ wE.pairs 8 ∧ wE.pauth 1 ∈ dE.removed ∧ ¬ BaseP wE dE 1 ∧ wE.ptime 1 < dE.time := by
+  obtain ⟨hr, hd4, -, -, he, hrem, hnb, ht, -⟩ := delivered_lost
+  have hn0 : e4.doc 0 = none := by simp [e4, followS, e3, issueS, e2, recv, e1, mk, init]
+  refine ⟨Reach.step hr ?_, by simpa [e5, mk] using hd4, show e4.ep 1 = 1 from he,
+    by simp [e5, mk], by simp [wE], hrem, hnb, ht⟩
+  refine Step.commit (m := 1) (w := 8) (by simp [wE])
+    (by rw [he]; exact Or.inr (Or.inl ⟨dE, hd4, by simp [dE, rk]⟩))
+    (by simp [wE]) (by simp [wE, e4, followS, e3, issueS, e2, recv, e1, mk, init])
+    (by rw [he]; simp [wE, num1]) (by simp [e4, followS]) ?_
+  intro p hp
+  have hp1 : p = 1 := by simpa [wE] using hp
+  subst hp1
+  right
+  simp only [carryP, Set.mem_setOf_eq]
+  refine ⟨0, 7, 1, dE, ?_, by simp [wE], by rw [he]; exact Under.refl, hd4,
+    fun h => absurd (Under.of_none h hn0) (by omega), show Under e4.doc 0 0 from Under.refl, ?_⟩
+  · simp [e4, followS, e3, issueS, e2, recv, e1, mk, init, wE]
+  · simp [dE, rk, e2, recv, e1, mk, init, wE]
+
 
 end Cex
 

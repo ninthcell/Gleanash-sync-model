@@ -66,7 +66,7 @@ inductive IStep : Sys M W E D P → Sys M W E D P → Prop
   | commit {s : Sys M W E D P} {m : M} {w : W} :
       m ∉ Ω.bad → Mem Ω s (s.ep m) m → Ω.wauth w = m → Ω.wtime w = s.clock →
       L w = s.ep m → Ω.dot w ∉ s.vec m →
-      Ω.pairs w ⊆ heldP Ω s m ∪ s.log m ∪ newP Ω s m → IStep s (mk Ω s m w)
+      Ω.pairs w ⊆ heldP Ω s m ∪ s.log m ∪ newP Ω s m ∪ carryP Ω s m → IStep s (mk Ω s m w)
   | bmake {s : Sys M W E D P} {m : M} {w : W} :
       m ∈ Ω.bad → Mem Ω s (s.ep m) m → Ω.wauth w = m → Ω.wtime w = s.clock →
       Ω.pairs w ⊆ heldP Ω s m ∪ newP Ω s m → IStep s (mk Ω s m w)
@@ -226,7 +226,7 @@ theorem IStep.labels (hL : ∀ w, Ω.lab w = Ω.num (L w)) {s s' : Sys M W E D P
     by_cases hxi : x = i
     · subst hxi
       simp only [issueS, Function.update_self]
-      have hnew : (issueS s x e L' R).doc e = some ⟨s.ep x, x, L', R, s.vec x, s.rep x, s.clock⟩ := by
+      have hnew : (issueS s x e L' R).doc e = some ⟨s.ep x, x, L', R, s.vec x, s.rep x, s.rep, s.clock⟩ := by
         simp [issueS]
       rcases hi x hx w' hw' with h | ⟨c, dc, hc, hdc, hcn, hcd⟩
       · exact Or.inr ⟨e, _, Under.refl, hnew, h.symm, ha.rep_vec x w' hw'⟩
@@ -317,7 +317,7 @@ theorem IReach.inv2 (hL : ∀ w, Ω.lab w = Ω.num (L w)) (h0 : ¬ Ω.lax0) (hba
     Inv2 Ω e' d0 True (fun p => BaseP Ω d0 p ∨ Ω.ptime p < d0.time) s := by
   -- The hypotheses of `Epochs.Step.inv2` for steps that do not forward.
   have H : Hyp Ω (fun _ _ _ => False) d0 True (fun p => BaseP Ω d0 p ∨ Ω.ptime p < d0.time) :=
-    ⟨hbad, fun w hw p hp => Or.inl ⟨w, hw, hp⟩, fun _ _ _ h => h.elim, fun _ p hp => Or.inr hp,
+    ⟨hbad, fun w hw p hp => Or.inl ⟨w, hw, hp⟩, fun _ _ _ h => h.elim, fun p hp => Or.inr hp,
       fun _ hl => absurd hl h0, fun _ => hC⟩
   induction hr with
   | init => cases hd0
@@ -387,8 +387,8 @@ theorem lb_num : ∀ w, wB.lab w = wB.num (LB w) := by
 sibling rekey, device 3's write merging device 2's post-cut field, device 3's
 move to device 0's branch with its old replica kept aside. -/
 theorem sibling_reach : IReach wB LB b6 := by
-  have hd : b1.doc 1 = some (rk {0, 3} ∅ ∅ 0) := by simp [b1, issueS, init, rk, wB]
-  have hd5 : b5.doc 1 = some (rk {0, 3} ∅ ∅ 0) := by
+  have hd : b1.doc 1 = some (rk {0, 3} ∅ ∅ (fun _ => ∅) 0) := by simp [b1, issueS, init, rk, wB]
+  have hd5 : b5.doc 1 = some (rk {0, 3} ∅ ∅ (fun _ => ∅) 0) := by
     simpa [b5, mk, b4, issueS, b3, b2, recv] using hd
   refine IReach.step (s := b5) (IReach.step (s := b4) (IReach.step (s := b3) (IReach.step (s := b2) (IReach.step (s := b1) (IReach.step
     IReach.init ?_) ?_) ?_) ?_) ?_) ?_
@@ -398,7 +398,7 @@ theorem sibling_reach : IReach wB LB b6 := by
       (Set.disjoint_left.2 (by simp)) (by intro d hd; simp [init, wB] at hd)
   · exact IStep.commit (by simp [wB]) (Or.inl ⟨by simp [b1, issueS, init, wB], by simp [wB]⟩)
       (by simp [wB]) (by simp [wB, b1, issueS, init]) (by simp [LB, b1, issueS, init, wB])
-      (by simp [b1, issueS, init]) (by intro p hp; right; simp [wB, newP, b1, issueS, init] at hp ⊢)
+      (by simp [b1, issueS, init]) (by intro p hp; left; right; simp [wB, newP, b1, issueS, init] at hp ⊢)
   · refine IStep.sync (f := 0) (a := 3) (b := 2) ⟨Or.inl (by simp [b2, mk, b1, issueS, init, wB]), Or.inl ⟨rfl, by simp [wB]⟩⟩
       ⟨Or.inl (by simp [b2, mk, b1, issueS, init, wB]), Or.inl ⟨rfl, by simp [wB]⟩⟩
       (by simp [b2, mk]) (fun _ w hw => ?_)
@@ -409,13 +409,13 @@ theorem sibling_reach : IReach wB LB b6 := by
       (by intro x hx; simp at hx) (Set.disjoint_left.2 (by simp))
       (by intro d hd; simp [b3, recv, b2, mk, b1, issueS, init, wB] at hd)
   · exact IStep.commit (m := 3) (w := 3) (by simp [wB])
-      (Or.inr (Or.inl ⟨⟨b3.ep 3, 3, {3}, ∅, b3.vec 3, b3.rep 3, b3.clock⟩, by simp [b4, issueS], by simp⟩))
+      (Or.inr (Or.inl ⟨⟨b3.ep 3, 3, {3}, ∅, b3.vec 3, b3.rep 3, b3.rep, b3.clock⟩, by simp [b4, issueS], by simp⟩))
       (by simp [wB]) (by simp [wB, b4, issueS, b3, recv, b2, mk, b1, init])
       (by simp [LB, b4, issueS])
       (by simp [wB, b4, issueS, b3, recv, b2, mk, b1, init])
-      (by intro p hp; left; left; refine ⟨2, ?_, by simpa [wB] using hp⟩
+      (by intro p hp; left; left; left; refine ⟨2, ?_, by simpa [wB] using hp⟩
           simp [b4, issueS, b3, recv, b2, mk, b1, init, wB])
-  · exact IStep.follow (d := rk {0, 3} ∅ ∅ 0) (by simpa [b5, mk, b4, issueS, b3, b2, recv] using hd)
+  · exact IStep.follow (d := rk {0, 3} ∅ ∅ (fun _ => ∅) 0) (by simpa [b5, mk, b4, issueS, b3, b2, recv] using hd)
       (Or.inr (Or.inl ⟨_, hd5, by simp [rk]⟩))
 
 /-- **`Epochs.Cex.sibling` is not a run any more.** In the reachable state
@@ -427,12 +427,12 @@ what remains of the counterexample is nothing, and `r2_guard` above shows
 no other run does better. -/
 theorem sibling_refused :
     IReach wB LB b6 ∧ b6.ep 3 = 1 ∧ (2, 3) ∈ b6.old 3 ∧ 1 ∈ wB.pairs 3 ∧
-      wB.pauth 1 ∈ (rk {0, 3} ∅ ∅ 0).removed ∧ ¬ IAdm wB LB b6 (b6.ep 3) 3 := by
+      wB.pauth 1 ∈ (rk {0, 3} ∅ ∅ (fun _ => ∅) 0).removed ∧ ¬ IAdm wB LB b6 (b6.ep 3) 3 := by
   refine ⟨sibling_reach, by simp [b6, followS], ?_, by simp [wB], by simp [wB, rk], ?_⟩
   · simp [b6, followS, b5, mk, b4, issueS]
   · have hep : b6.ep 3 = 1 := by simp [b6, followS]
     have h0 : b6.doc 0 = none := by simp [b6, followS, b5, mk, b4, issueS, b3, recv, b2, b1, init]
-    have h1 : b6.doc 1 = some (rk {0, 3} ∅ ∅ 0) := by
+    have h1 : b6.doc 1 = some (rk {0, 3} ∅ ∅ (fun _ => ∅) 0) := by
       simp [b6, followS, b5, mk, b4, issueS, b3, recv, b2, b1, init, rk, wB]
     rw [hep]
     rintro (h | ⟨c, dc, hc, hdc, hcn, _⟩)
@@ -453,12 +453,12 @@ closes it by the "settled" rule (finding G3), not by labels. -/
 def LC (_ : ℕ) : ℕ := 0
 
 theorem dot_under_cut_id :
-    IReach wC LC c6 ∧ (∀ w, wC.lab w = wC.num (LC w)) ∧ c6.doc 1 = some (rk {0, 1} {20} {4} 1) ∧
-    wC.bad ⊆ (rk {0, 1} {20} {4} 1).removed ∧ ¬ wC.lax0 ∧ c6.ep 1 = 1 ∧ 5 ∈ c6.rep 1 ∧
-    Post wC (rk {0, 1} {20} {4} 1) 5 := by
-  have hd : c2.doc 1 = some (rk {0, 1} {20} {4} 1) := by
+    IReach wC LC c6 ∧ (∀ w, wC.lab w = wC.num (LC w)) ∧ c6.doc 1 = some (rk {0, 1} {20} {4} c1.rep 1) ∧
+    wC.bad ⊆ (rk {0, 1} {20} {4} c1.rep 1).removed ∧ ¬ wC.lax0 ∧ c6.ep 1 = 1 ∧ 5 ∈ c6.rep 1 ∧
+    Post wC (rk {0, 1} {20} {4} c1.rep 1) 5 := by
+  have hd : c2.doc 1 = some (rk {0, 1} {20} {4} c1.rep 1) := by
     simp [c2, issueS, c1, mk, init, rk, wC]
-  have hd4 : c4.doc 1 = some (rk {0, 1} {20} {4} 1) := by simpa [c4, recv, c3, mk] using hd
+  have hd4 : c4.doc 1 = some (rk {0, 1} {20} {4} c1.rep 1) := by simpa [c4, recv, c3, mk] using hd
   refine ⟨?_, fun w => by simp [wC, LC, num1], by simpa [c6, c5, recv, followS] using hd4,
     by simp [wC, rk], fun h => h, by simp [c6, recv, c5, followS], by simp [c6, recv, c5, followS],
     by simp [Post, wC, rk]⟩
@@ -478,14 +478,14 @@ theorem dot_under_cut_id :
       ⟨Or.inl (by simp [c3, mk, c2, issueS, c1, init, wC]), Or.inl ⟨rfl, by simp [wC]⟩⟩
       (by simp [c3, mk]) (fun _ w hw => ?_)
     simp at hw; subst hw; left; simp [LC]
-  · exact IStep.follow (d := rk {0, 1} {20} {4} 1) hd4
+  · exact IStep.follow (d := rk {0, 1} {20} {4} c1.rep 1) hd4
       (Or.inr (Or.inl ⟨_, hd4, by simp [rk]⟩))
   · refine IStep.forward (x := 1) (o := 0) (by simp [wC]) (by simp [wC]) ?_ ?_
     · intro w hw; simp at hw; subst hw
       simp [c5, followS, c4, recv, c3, mk, c2, issueS, c1, init, wC]
     · intro w hw; simp at hw; subst hw
       right
-      refine ⟨1, rk {0, 1} {20} {4} 1, ?_, ?_, ?_, ?_⟩
+      refine ⟨1, rk {0, 1} {20} {4} c1.rep 1, ?_, ?_, ?_, ?_⟩
       · simp [c5, followS]; exact Under.refl
       · simpa [c5, followS] using hd4
       · simp [rk, LC]
